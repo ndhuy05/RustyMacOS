@@ -1,0 +1,16 @@
+[package]
+name = "rustymacos"
+description = "A macOS-style shell for Windows"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+
+[dependencies]
+rusty-core.workspace = true
+smooth-shapes.workspace = true
+smooth-motion.workspace = true
+smooth-compose.workspace = true
+windows.workspace = true
+windows-core.workspace = true
+windows-numerics.workspace = true
