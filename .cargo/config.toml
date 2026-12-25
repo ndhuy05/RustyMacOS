@@ -1,0 +1,4 @@
+# Only used when building from Linux with llvm-mingw; Windows builds ignore it.
+[target.x86_64-pc-windows-gnullvm]
+linker = "x86_64-w64-mingw32-clang"
+rustflags = ["-C", "target-feature=+crt-static"]
