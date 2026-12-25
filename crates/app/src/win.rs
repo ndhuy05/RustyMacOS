@@ -41,6 +41,8 @@ pub enum Ev {
     Taskbar,
     /// Windows came, went or changed places.
     Windows,
+    /// This window is no more. It may have been a mere button.
+    Gone(isize),
     Quit,
 }
 
@@ -196,11 +198,17 @@ unsafe extern "system" fn each(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
 /// Report windows that come, go or change places.
 pub fn listen() {
     unsafe extern "system" fn heard(_: HWINEVENTHOOK, _: u32, h: HWND, object: i32, child: i32, _: u32, _: u32) {
-        if object == 0 && child == 0 && !h.is_invalid() && unsafe { GetAncestor(h, GA_ROOT) } == h {
+        if object == 0 && child == 0 && !h.is_invalid() {
+            let e = match unsafe { GetAncestor(h, GA_ROOT) } {
+                root if root == h => Ev::Windows,
+                // By the time we hear of its end, a window may not be there to be asked.
+                root if root.is_invalid() => Ev::Gone(h.0 as isize),
+                _ => return,
+            };
             let new = EVENTS.with_borrow_mut(|q| {
-                let new = !matches!(q.back(), Some(Ev::Windows));
+                let new = !matches!((&e, q.back()), (Ev::Windows, Some(Ev::Windows)));
                 if new {
-                    q.push_back(Ev::Windows);
+                    q.push_back(e);
                 }
                 new
             });

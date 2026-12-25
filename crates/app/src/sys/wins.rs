@@ -172,6 +172,9 @@ pub fn close(h: isize) {
         let _ = PostMessageW(Some(hwnd(h)), WM_SYSCOMMAND, WPARAM(SC_CLOSE as usize), LPARAM(0));
     }
 }
+pub fn exists(h: isize) -> bool {
+    unsafe { IsWindow(Some(hwnd(h))) }.as_bool()
+}
 pub fn zoom(h: isize) {
     unsafe {
         let cmd = if IsZoomed(hwnd(h)).as_bool() { SC_RESTORE } else { SC_MAXIMIZE };

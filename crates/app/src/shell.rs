@@ -393,6 +393,12 @@ impl Shell {
         self.hopping.retain(|(id, until)| !open.contains(id) && Instant::now() < *until);
         self.full_screens();
         self.todo |= P_DOCK;
+        // Programs that were stopped leave their icon in the menu bar.
+        let had = self.extras.len();
+        self.extras.retain(|(e, _)| wins::exists(e.icon.window as i32 as isize));
+        if self.extras.len() != had {
+            self.todo |= P_BAR;
+        }
         if let Some(Kind::Peek(p)) = self.peek.as_ref().map(|p| &p.kind) {
             let mut now: Vec<(isize, String)> = self.windows_of(&p.id).iter().map(|w| (w.hwnd, w.title.clone())).collect();
             now.sort();
@@ -631,6 +637,11 @@ impl Shell {
                     }
                 }
                 Ev::Windows => win::timer(self.main, LOOK, 60),
+                Ev::Gone(h) => {
+                    if self.wins.iter().any(|w| w.hwnd == h) || self.extras.iter().any(|(e, _)| e.icon.window as i32 as isize == h) {
+                        win::timer(self.main, LOOK, 60);
+                    }
+                }
             }
         }
         self.flush();
