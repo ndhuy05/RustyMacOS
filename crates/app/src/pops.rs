@@ -424,16 +424,37 @@ impl Shell {
         l.dots.visual.SetOffset(Vector3 { X: 0.0, Y: ((s.h - 124.0) * s.k).round(), Z: 0.0 })
     }
     pub fn turn(&mut self, to: usize) {
-        let Some(p) = &mut self.pop else { return };
-        let w = self.screens[p.on].px().0;
-        if let Kind::Launchpad(l) = &mut p.kind {
-            let to = to.min(l.pages.len().saturating_sub(1));
-            if to != l.page {
-                l.page = to;
-                let _ = go(&l.sheet, h!("Offset.X"), None, -(to as f32) * w, Some(Spring::new(14.0, 0.95)), Duration::ZERO);
-                self.todo(P_POP);
-            }
+        let Some(Kind::Launchpad(l)) = self.pop.as_mut().map(|p| &mut p.kind) else { return };
+        let to = to.min(l.pages.len().saturating_sub(1));
+        if to != l.page {
+            l.page = to;
+            self.settle();
+            self.todo(P_POP);
         }
+    }
+    /// Bring the page that is on to its place.
+    fn settle(&self) {
+        let Some(Pop { on, kind: Kind::Launchpad(l), .. }) = &self.pop else { return };
+        let _ = go(&l.sheet, h!("Offset.X"), None, -(l.page as f32) * self.screens[*on].px().0, Some(Spring::new(14.0, 0.95)), Duration::ZERO);
+    }
+    /// Pull the pages along with the pointer, which has gone `by` since it was pressed.
+    pub fn swipe(&self, by: f32) {
+        let Some(Pop { on, kind: Kind::Launchpad(l), .. }) = &self.pop else { return };
+        let s = &self.screens[*on];
+        let end = if by > 0.0 { l.page == 0 } else { l.page + 1 >= l.pages.len() };
+        let by = if end { by / 4.0 } else { by };
+        let _ = go(&l.sheet, h!("Offset.X"), None, by * s.k - l.page as f32 * s.px().0, None, Duration::ZERO);
+    }
+    /// Let go of the pages: on to the next one, or back.
+    pub fn swiped(&mut self, by: f32) {
+        let Some(Kind::Launchpad(l)) = self.pop.as_ref().map(|p| &p.kind) else { return };
+        let to = match by {
+            b if b < -60.0 => l.page + 1,
+            b if b > 60.0 => l.page.saturating_sub(1),
+            _ => l.page,
+        };
+        self.turn(to);
+        self.settle();
     }
 
     // ---- Mission Control

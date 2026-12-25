@@ -96,6 +96,8 @@ enum Hold {
     /// An icon in the Dock, where it was pressed, and whether it has moved.
     Icon(usize, (f32, f32), bool),
     Extra(usize, bool),
+    /// The pages of Launchpad, where they were pressed, and whether they have moved.
+    Pages(f32, bool),
 }
 
 pub struct Shell {
@@ -615,6 +617,11 @@ impl Shell {
                         self.hold = Hold::Nothing;
                         self.todo |= P_CUT;
                     }
+                    Hold::Pages(_, true) => {
+                        self.hold = Hold::Nothing;
+                        self.swiped(0.0);
+                        self.todo |= P_CUT;
+                    }
                     _ => {}
                 },
                 Ev::Timer(t) => self.timer(t),
@@ -807,6 +814,21 @@ impl Shell {
                 self.slide(p, &spot);
                 return;
             }
+            Hold::Pages(from, moving) => {
+                let (from, moving) = (*from, *moving);
+                if moving || (x - from).abs() > 6.0 {
+                    if !moving && !win::pressed() {
+                        // It was let go where we could not see it.
+                        self.hold = Hold::Nothing;
+                        win::capture(None);
+                        self.todo |= P_CUT;
+                        return;
+                    }
+                    self.hold = Hold::Pages(from, true);
+                    self.swipe(x - from);
+                }
+                return;
+            }
             Hold::Icon(n, from, moving) => {
                 let (n, from, moving) = (*n, *from, *moving);
                 if moving || (x - from.0).hypot(y - from.1) > 6.0 {
@@ -973,6 +995,10 @@ impl Shell {
         }
         if big && !on_dock {
             // These decide when the button is let go.
+            if !right && self.pop.as_ref().is_some_and(|p| p.on == i && matches!(p.kind, Kind::Launchpad(_))) {
+                self.hold = Hold::Pages(x, false);
+                win::capture(Some(self.screens[i].input));
+            }
             return;
         }
         let had = self.pop.is_some();
@@ -996,10 +1022,20 @@ impl Shell {
     }
     fn up(&mut self, right: bool) {
         let Some((i, x, y)) = self.mouse else { return };
+        if right && matches!(self.hold, Hold::Pages(..)) {
+            // The other button still holds the pages.
+            return;
+        }
         let hold = std::mem::replace(&mut self.hold, Hold::Nothing);
         self.todo |= P_CUT;
         match hold {
             Hold::Slide(..) => return win::capture(None),
+            Hold::Pages(from, moved) => {
+                win::capture(None);
+                if moved {
+                    return self.swiped(x - from);
+                }
+            }
             Hold::Extra(n, right) => {
                 if let Some((e, _)) = self.extras.get(n) {
                     let m = &self.screens[i];
