@@ -172,6 +172,35 @@ pub fn close(h: isize) {
         let _ = PostMessageW(Some(hwnd(h)), WM_SYSCOMMAND, WPARAM(SC_CLOSE as usize), LPARAM(0));
     }
 }
+fn task(pid: u32) -> Option<Owned<HANDLE>> {
+    unsafe { OpenProcess(PROCESS_TERMINATE, false, pid).ok().map(|p| Owned::new(p)) }
+}
+/// The processes of the Store apps whose own window lies in this one, or loose on the desktop.
+fn store_apps(parent: Option<HWND>) -> Vec<u32> {
+    let next = |after: Option<HWND>| unsafe { FindWindowExW(parent, after, w!("Windows.UI.Core.CoreWindow"), None) }.ok();
+    std::iter::successors(next(None), |h| next(Some(*h))).map(|h| pid(h.0 as isize)).collect()
+}
+/// The processes behind a window that Windows lets us end.
+pub fn tasks(h: isize) -> Vec<u32> {
+    let mut pids = vec![pid(h)];
+    // The process of this frame belongs to all Store apps together.
+    if class(h) == "ApplicationFrameWindow" {
+        pids = store_apps(Some(hwnd(h)));
+        // Minimized, the app's own window leaves the frame.
+        if pids.is_empty() {
+            let app = owner(h).1;
+            pids = store_apps(None);
+            pids.retain(|p| !app.is_empty() && process(*p).1 == app);
+        }
+    }
+    pids.retain(|p| task(*p).is_some());
+    pids
+}
+pub fn end(pid: u32) {
+    if let Some(p) = task(pid) {
+        let _ = unsafe { TerminateProcess(*p, 1) };
+    }
+}
 pub fn exists(h: isize) -> bool {
     unsafe { IsWindow(Some(hwnd(h))) }.as_bool()
 }

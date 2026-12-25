@@ -1165,6 +1165,19 @@ impl Shell {
             self.timer(HOP);
         }
     }
+    /// The processes that End task stops. None if another app lives in one of them, as web apps do in their browser.
+    pub fn tasks(&self, id: &str) -> Vec<u32> {
+        // Until their names are known, all Store apps count as one.
+        if id.ends_with(r"\applicationframehost.exe") {
+            return vec![];
+        }
+        let (own, rest): (Vec<&Win>, Vec<&Win>) = self.wins.iter().partition(|w| self.app_of(w).0 == id);
+        let mine: Vec<u32> = own.iter().flat_map(|w| wins::tasks(w.hwnd)).collect();
+        if rest.iter().any(|w| wins::tasks(w.hwnd).iter().any(|p| mine.contains(p))) {
+            return vec![];
+        }
+        mine
+    }
     pub fn raise(&mut self, id: &str) -> bool {
         let own = self.windows_of(id);
         let Some(first) = own.iter().find(|w| !w.min).or(own.first()) else { return false };
@@ -1253,6 +1266,7 @@ impl Shell {
                     }
                 }
             }
+            Act::End(id) => self.tasks(&id).into_iter().for_each(wins::end),
             Act::QuitApp(id) => self.windows_of(&id).iter().for_each(|w| wins::close(w.hwnd)),
             Act::Press(k) => util::press(k),
             Act::Pin(id, on) => {

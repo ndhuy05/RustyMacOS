@@ -61,6 +61,8 @@ pub enum Act {
     HideOthers(String),
     ShowAll,
     QuitApp(String),
+    /// Stops the program at once. It cannot ask to save.
+    End(String),
     /// Keys for the program in front.
     Press(&'static [u16]),
     Pin(String, bool),

@@ -235,6 +235,10 @@ impl Shell {
             v.push(Row::line());
             v.push(r("Minimize", "", Act::Hide(id.into())));
             v.push(r(close_all(own.len()), "", Act::QuitApp(id.into())));
+            // Explorer also draws the desktop.
+            if id != FINDER {
+                v.push(r("End task", "", Act::End(id.into())).when(!self.tasks(id).is_empty()));
+            }
         }
         v
     }
