@@ -3,7 +3,7 @@ use crate::act::{Act, Power, Setting, Which};
 use crate::shell::{Shell, FINDER};
 use crate::sys::util::APP;
 use crate::sys::wins::Place;
-use crate::sys::{install, util};
+use crate::sys::{install, status, util};
 
 #[derive(Clone, Debug)]
 pub struct Row {
@@ -89,7 +89,7 @@ impl Shell {
                 Row::line(),
                 r("Task Manager", "", Act::Open("taskmgr.exe".into())),
                 Row::line(),
-                r("Sleep", "", Act::Sleep),
+                r("Sleep", "", Act::Sleep).when(status::can_sleep()),
                 r("Restart", "", Act::Ask(Power::Restart)),
                 r("Shut down", "", Act::Ask(Power::ShutDown)),
                 Row::line(),
