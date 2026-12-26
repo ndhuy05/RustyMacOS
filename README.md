@@ -2,7 +2,8 @@
 
 <p align="center">
   A shell for Windows 11 that looks and works like macOS, written in Rust.<br>
-  It takes the place of the taskbar while it runs, and gives the taskbar back when it ends.
+  It takes the place of the taskbar while it runs, and gives the taskbar back when it ends.<br>
+  <b>One 2 MB file. About 55 MB of memory.</b>
 </p>
 
 <p align="center">
@@ -10,6 +11,7 @@
 </p>
 
 <p align="center">
+  <a href="#light-on-memory">Light on memory</a> ·
   <a href="#what-you-get">What you get</a> ·
   <a href="#keys">Keys</a> ·
   <a href="#build-and-run">Build and run</a> ·
@@ -28,6 +30,22 @@ The Dock, menus and panels bend what is really behind them, as it moves.
 <p align="center">
   <img src="docs/pictures/glass.webp" width="100%" alt="Photos scroll behind the Dock, and its glass bends them while the icons grow under the pointer.">
 </p>
+
+## Light on memory
+
+One small program draws all of this through the compositor that Windows already has. There is no
+browser engine inside.
+
+<table align="center">
+  <tr>
+    <td align="center" valign="top" width="33%"><h3>2 MB</h3>the whole program, in one file</td>
+    <td align="center" valign="top" width="33%"><h3>55 MB</h3>of memory at rest, on two screens with Liquid Glass on</td>
+    <td align="center" valign="top" width="33%"><h3>80 MB</h3>of memory with the icons of 127 apps loaded</td>
+  </tr>
+</table>
+
+<sub>Measured on Windows 11 in December 2026, as Task Manager counts memory. Liquid Glass also takes about 155 MB
+of graphics memory and 4 to 7% of one processor core.</sub>
 
 ## What you get
 
