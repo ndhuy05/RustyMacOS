@@ -55,12 +55,11 @@ pub fn read() -> Vec<Note> {
     all.sort_by_key(|n| std::cmp::Reverse(n.id));
     all
 }
-/// Take one off the list, or all of them.
-pub fn dismiss(id: Option<u32>) {
+/// One at a time: `ClearNotifications` fails with "Element not found" for programs that are not packaged.
+pub fn dismiss(gone: &[Note]) {
     if let Ok(l) = UserNotificationListener::Current() {
-        let _ = match id {
-            Some(id) => l.RemoveNotification(id),
-            None => l.ClearNotifications(),
-        };
+        for n in gone {
+            let _ = l.RemoveNotification(n.id);
+        }
     }
 }
