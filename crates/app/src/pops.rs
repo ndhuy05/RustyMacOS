@@ -107,6 +107,12 @@ impl Launchpad {
         })?;
         self.ids.get(self.page * COLS * ROWS + n).map(|i| i.0.clone())
     }
+    /// The page whose dot lies there.
+    pub fn dot(&self, s: &Screen, x: f32, y: f32) -> Option<usize> {
+        let n = self.pages.len() as f32;
+        let i = ((x - s.w / 2.0) / 18.0 + n / 2.0).floor();
+        (n > 1.0 && (0.0..n).contains(&i) && (s.h - 124.0..s.h - 104.0).contains(&y)).then_some(i as usize)
+    }
 }
 impl Drop for Launchpad {
     fn drop(&mut self) {
