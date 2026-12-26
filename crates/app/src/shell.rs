@@ -413,7 +413,10 @@ impl Shell {
             }
         }
         let open: Vec<String> = self.wins.iter().map(|w| self.app_of(w).0).collect();
-        self.hopping.retain(|(id, until)| !open.contains(id) && Instant::now() < *until);
+        // The jump that is under way still ends on the ground.
+        for (_, until) in self.hopping.iter_mut().filter(|h| open.contains(&h.0)) {
+            *until = Instant::now().min(*until);
+        }
         self.full_screens();
         self.todo |= P_DOCK;
         // Programs that were stopped leave their icon in the menu bar.
@@ -562,6 +565,8 @@ impl Shell {
     fn name_icon(&mut self, changed: bool) {
         let on = self.mouse.map_or(0, |m| m.0);
         let hover = self.docks.get(on).and_then(|d| d.hover).filter(|_| self.pop.is_none() && self.peek.is_none() && !matches!(self.hold, Hold::Icon(_, _, true)));
+        // A bouncing icon would jump through its name.
+        let hover = hover.filter(|i| !self.hopping.iter().any(|h| h.0 == self.docks[on].id(*i)));
         let (Some(i), Some((_, x, _)), Some(s)) = (hover, self.mouse, self.screens.get(on)) else {
             self.hide_label();
             return;
@@ -1269,6 +1274,7 @@ impl Shell {
     fn bounce(&mut self, id: &str) {
         if self.windows_of(id).is_empty() && !self.hopping.iter().any(|h| h.0 == id) {
             self.hopping.push((id.into(), Instant::now() + Duration::from_secs(9)));
+            self.hide_label();
             self.timer(HOP);
         }
     }
