@@ -833,7 +833,10 @@ impl Shell {
                 }
                 self.bright = v;
             }
-            Msg::Radios(w, b) => self.radios = (w, b),
+            Msg::Radios(w, b) => {
+                self.radios = (w, b);
+                self.poll();
+            }
             Msg::Playing(p) => {
                 if p != self.playing {
                     self.cover = p.as_ref().and_then(|p| p.cover.clone()).map(|(w, h, px)| Bitmap::new(w, h, px));

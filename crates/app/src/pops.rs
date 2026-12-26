@@ -958,7 +958,7 @@ impl Shell {
             Some(false) => "Off",
             None => "Not available",
         };
-        let net = self.net.as_ref().filter(|n| n.wifi).map_or(state(self.radios.0), |n| n.name.as_str());
+        let net = self.net.as_ref().filter(|n| n.wifi && on(self.radios.0)).map_or(state(self.radios.0), |n| n.name.as_str());
         let rows = [('\u{E701}', "Wi-Fi", net, on(self.radios.0), Act::Wifi), ('\u{E702}', "Bluetooth", state(self.radios.1), on(self.radios.1), Act::Bluetooth)];
         for (i, (g, name, sub, on, act)) in rows.into_iter().enumerate() {
             let r = rect(half[0].x + 12.0, half[0].y + 16.0 + i as f32 * 52.0, 36.0, 36.0);
@@ -969,8 +969,14 @@ impl Shell {
         }
         let mut side = half[1];
         let focus = side.cut_top(57.0);
+        let over = ui.spot(focus, Act::Open("ms-settings:quiethours".into()));
         ui.card(focus, 18.0);
-        ui.round(rect(focus.x + 12.0, focus.y + 10.5, 36.0, 36.0), '\u{E708}', false, Act::Open("ms-settings:quiethours".into()));
+        if over {
+            ui.p.fill(focus, 18.0, ui.t.hover);
+        }
+        let moon = rect(focus.x + 12.0, focus.y + 10.5, 36.0, 36.0);
+        ui.p.fill(moon, moon.h, ui.t.hover);
+        ui.icon('\u{E708}', moon, moon.h * 0.46, ui.t.text);
         ui.text("Focus", rect(focus.x + 57.0, focus.y, 80.0, focus.h), 13.0, 600, ui.t.text, Align::Left);
         side.cut_top(10.0);
         let small = side.columns(2, 10.0);
