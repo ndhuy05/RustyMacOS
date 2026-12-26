@@ -10,7 +10,7 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - run: cargo test --locked -p rusty-core
+      - run: cargo test --locked -p rusty-core -p smooth-compose
       - run: cargo build --locked --release
       - uses: actions/upload-artifact@v4
         with:

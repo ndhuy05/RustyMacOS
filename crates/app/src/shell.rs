@@ -67,6 +67,8 @@ pub enum Msg {
     Playing(Option<Playing>),
     Files(Vec<(String, String)>),
     Notes(Vec<notes::Note>),
+    /// What is behind the glass of a monitor.
+    Behind(isize, Option<Picture>),
 }
 
 /// Sends to the shell from any thread, and wakes it.
@@ -110,6 +112,7 @@ pub struct Shell {
     trial: bool,
     main: isize,
     pub th: Theme,
+    live: Option<Live>,
     pub screens: Vec<Screen>,
     /// One for each screen.
     pub docks: Vec<Dock>,
@@ -178,12 +181,14 @@ impl Shell {
             let _ = std::fs::copy(&file, file.with_file_name("config.bad.toml"));
         }
         let cfg = Config::read(&text);
+        let th = Theme::read(cfg.live_glass);
         let mut s = Shell {
             gfx,
             cfg,
             trial,
             main,
-            th: Theme::read(),
+            th,
+            live: None,
             screens: vec![],
             docks: vec![],
             label: None,
@@ -223,6 +228,10 @@ impl Shell {
             rx,
             wanted: Arc::default(),
         };
+        if s.cfg.live_glass {
+            let t = s.tell.clone();
+            s.live = Live::start(move |on, p| t.send(Msg::Behind(on, p))).ok();
+        }
         s.own_icons();
         s.clock = status::clock().0;
         s.job(|t| {
@@ -292,7 +301,7 @@ impl Shell {
     /// Make everything anew: at the start, and when screens or colours have changed.
     fn build(&mut self) -> Result<()> {
         self.signature = Self::sign();
-        self.th = Theme::read();
+        self.th = Theme::read(self.cfg.live_glass);
         self.close(false);
         // These tell of screens that may be gone.
         (self.mouse, self.own) = (None, None);
@@ -308,7 +317,7 @@ impl Shell {
         }
         self.screens.clear();
         for m in win::monitors() {
-            self.screens.push(Screen::new(&self.gfx, m)?);
+            self.screens.push(Screen::new(&self.gfx, m, &self.th, self.live.as_ref())?);
         }
         self.make_docks()?;
         for s in &mut self.screens {
@@ -750,6 +759,11 @@ impl Shell {
     fn message(&mut self, m: Msg) {
         match m {
             Msg::Do(d) => self.hotkey(d),
+            Msg::Behind(on, p) => {
+                if let Some(s) = self.screens.iter_mut().find(|s| s.mon.id == on) {
+                    let _ = s.bend(p);
+                }
+            }
             Msg::Extras(e) => {
                 self.extras = e.into_iter().map(|e| (e.clone(), Bitmap::new(tray::SIZE as u32, tray::SIZE as u32, e.px))).collect();
                 self.todo |= P_BAR;
@@ -1453,6 +1467,7 @@ impl Shell {
             let _ = q.glass.pop_out(Duration::from_millis(110));
         }
         p.kind.fade_out();
+        let _ = self.screens[p.on].covered(false);
         // Give the keyboard back to where it was.
         if back && p.typed && self.front != 0 {
             wins::focus(self.front);

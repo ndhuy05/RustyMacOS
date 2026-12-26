@@ -135,6 +135,20 @@ pub fn enrich(px: &mut [u8], by: f32) {
     }
 }
 
+/// What `tone` does in `lens.hlsl`: dims pixels brighter than that, or below zero lifts dark ones.
+pub fn tone(px: &mut [u8], by: f32) {
+    for p in px.as_chunks_mut::<4>().0 {
+        let far = |c: u8| if by < 0.0 { 255 - c } else { c } as f32;
+        let light = |c: u8| (far(c) / 255.0).powi(2);
+        let l = light(p[0]) * 0.0722 + light(p[1]) * 0.7152 + light(p[2]) * 0.2126;
+        let less = (1.0 + (l / by.abs()).powi(4)).powf(-0.125);
+        for c in &mut p[..3] {
+            let v = (far(*c) * less).round() as u8;
+            *c = if by < 0.0 { 255 - v } else { v };
+        }
+    }
+}
+
 /// How bright a picture is on average, 0 to 1.
 pub fn brightness(px: &[u8]) -> f32 {
     let p = px.as_chunks::<4>().0;
@@ -172,6 +186,18 @@ mod tests {
         assert!(at(&tile(&px, 64, 128, true), 128, 0.5, 0.12)[0] < 80);
         // Nothing to see at all is a bare tile, not a crash.
         assert_eq!(at(&tile(&[0; 16 * 16 * 4], 16, 32, false), 32, 0.5, 0.5)[3], 255);
+    }
+    #[test]
+    fn tone_only_changes_what_writing_would_drown_in() {
+        let mut px = [255, 255, 255, 255, 198, 104, 32, 255, 0, 0, 0, 255];
+        tone(&mut px, 0.2);
+        assert!((105..=117).contains(&px[0]), "white is dimmed to {}", px[0]);
+        assert!(px[4] >= 185 && px[5] >= 97, "blue stays blue: {:?}", &px[4..7]);
+        assert_eq!(px[8..], [0, 0, 0, 255]);
+        let mut px = [255, 255, 255, 255, 0, 0, 0, 255];
+        tone(&mut px, -0.2);
+        assert_eq!(px[..4], [255; 4]);
+        assert!(px[4] >= 138, "black is lifted to {}", px[4]);
     }
     #[test]
     fn blur_keeps_the_amount_of_light() {

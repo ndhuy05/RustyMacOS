@@ -11,6 +11,8 @@ pub struct Config {
     pub autohide: bool,
     /// The Windows key opens Spotlight, Alt+Tab and Win+Tab are ours.
     pub keys: bool,
+    /// The glass bends what is really behind it. Leaves the Dock and all panels out of screenshots.
+    pub live_glass: bool,
     /// Whether the pins of the Windows taskbar have been taken over already.
     pub imported: bool,
 }
@@ -22,7 +24,7 @@ pub fn broken(text: &str) -> bool {
 
 impl Default for Config {
     fn default() -> Self {
-        Config { pins: vec![], dock_size: 48.0, magnify: true, autohide: false, keys: true, imported: false }
+        Config { pins: vec![], dock_size: 48.0, magnify: true, autohide: false, keys: true, live_glass: true, imported: false }
     }
 }
 
@@ -40,6 +42,7 @@ impl Config {
                 "magnify" => c.magnify = got.magnify,
                 "autohide" => c.autohide = got.autohide,
                 "keys" => c.keys = got.keys,
+                "live_glass" => c.live_glass = got.live_glass,
                 "imported" => c.imported = got.imported,
                 _ => {}
             }
@@ -64,7 +67,7 @@ mod tests {
     use super::Config;
     #[test]
     fn round_trip() {
-        let c = Config { pins: vec!["a!b".into(), r"C:\x y\z.exe".into()], dock_size: 64.0, magnify: false, autohide: true, keys: false, imported: true };
+        let c = Config { pins: vec!["a!b".into(), r"C:\x y\z.exe".into()], dock_size: 64.0, magnify: false, autohide: true, keys: false, live_glass: false, imported: true };
         assert_eq!(Config::read(&c.write()), c);
     }
     #[test]

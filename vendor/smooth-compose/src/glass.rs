@@ -4,11 +4,13 @@
 //! compositor, and everything else is an expression of them, so no part can lag behind another.
 use crate::effect::Effect;
 use crate::gfx::Gfx;
+use crate::live::{Bell, Look, Scene};
 use smooth_motion::{Animated, Spring};
 use smooth_shapes::color::{Color, Palette};
 use smooth_shapes::{rect, Rect};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Foundation::{IReference, PropertyValue, TimeSpan};
@@ -27,6 +29,20 @@ pub fn span(d: Duration) -> TimeSpan {
     TimeSpan { Duration: (d.as_nanos() / 100) as i64 }
 }
 
+/// `Look::tone` of glass with writing on it.
+pub fn tone(dark: bool) -> f32 {
+    if dark {
+        0.32
+    } else {
+        -0.32
+    }
+}
+
+/// The line around bent glass, from top to bottom. Most of its light is in the picture already.
+pub const LIT: [(f32, f32); 4] = [(0.0, 1.0), (0.35, 0.2), (0.65, 0.15), (1.0, 0.75)];
+/// A dark one just outside, strongest at the sides, which catch no light.
+pub const DARK: [(f32, f32); 5] = [(0.0, 0.0), (0.2, 0.14), (0.5, 0.34), (0.85, 0.14), (1.0, 0.1)];
+
 /// How the glass is made; shared by all pieces on one screen.
 #[derive(Clone)]
 pub enum Backdrop {
@@ -34,6 +50,8 @@ pub enum Backdrop {
     Live,
     /// The wallpaper, blurred once. Placed at the origin of the overlay.
     Wallpaper(CompositionBrush),
+    /// What is behind the window, bent. A picture placed like the wallpaper.
+    Lens(CompositionBrush, Arc<Scene>),
     Solid,
 }
 
@@ -86,6 +104,56 @@ pub struct Shape {
     pub radius: f32,
 }
 
+/// A piece of glass as it is painted.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) struct Pane {
+    pub shape: Shape,
+    pub look: Look,
+    /// It lies on the one before it.
+    pub card: bool,
+}
+
+/// What another thread needs to know of a piece of glass.
+pub(crate) struct Body {
+    values: [Animated; 5],
+    anchor: (f32, f32),
+    visible: bool,
+    fade_until: Option<Instant>,
+    look: Look,
+    cards: Vec<Shape>,
+    apart: bool,
+    ends: Option<Ends>,
+    pub(crate) bell: Option<Bell>,
+}
+/// Left and right end of glass whose width is a formula of its owner's.
+type Ends = Box<dyn Fn(Instant) -> (f32, f32) + Send>;
+
+impl Body {
+    fn shape(&self, now: Instant) -> Shape {
+        let [px, py, w, h, r] = self.values.map(|v| v.value(now));
+        let (ax, ay) = self.anchor;
+        let (x, w) = match &self.ends {
+            Some(f) => {
+                let (l, r) = f(now);
+                (l, r - l)
+            }
+            None => (px - w * ax, w),
+        };
+        Shape { rect: rect(x, py - h * ay, w, h), radius: r }
+    }
+    pub(crate) fn seen(&self, now: Instant) -> Vec<Pane> {
+        if !self.visible && self.fade_until.is_none_or(|t| now >= t) {
+            return vec![];
+        }
+        if self.apart {
+            return self.cards.iter().map(|&shape| Pane { shape, look: self.look, card: false }).collect();
+        }
+        let look = Look { bezel: self.look.bezel * 0.8, ..self.look };
+        let cards = self.cards.iter().map(|&shape| Pane { shape, look, card: true });
+        std::iter::once(Pane { shape: self.shape(now), look: self.look, card: false }).chain(cards).collect()
+    }
+}
+
 pub struct Glass {
     gfx: Rc<Gfx>,
     pub root: ContainerVisual,
@@ -94,16 +162,16 @@ pub struct Glass {
     tint: SpriteVisual,
     shadow: SpriteVisual,
     rim: ShapeVisual,
+    /// The cards, once they are `apart`.
+    pieces: ContainerVisual,
+    reach: Cell<f32>,
     /// Clipped to the shape; its origin is the overlay's origin.
     pub content: ContainerVisual,
     /// Not clipped; its origin is the overlay's origin too.
     pub above: ContainerVisual,
-    anchor: Cell<(f32, f32)>,
-    values: RefCell<[Animated; 5]>,
-    visible: Cell<bool>,
+    body: Arc<Mutex<Body>>,
     pressed: Cell<bool>,
     lifted: Cell<f32>,
-    fade_until: Cell<Option<Instant>>,
     /// Blurs what other glass of the same window shows underneath.
     frost: RefCell<Option<SpriteVisual>>,
 }
@@ -157,9 +225,18 @@ impl Glass {
         let shape = c.CreateSpriteShapeWithGeometry(&line)?;
         shape.SetStrokeThickness(1.0)?;
         rim.Shapes()?.Append(&shape)?;
+        let line = c.CreateRoundedRectangleGeometry()?;
+        line.StartAnimation(h!("Offset"), &expr(h!("Vector2(g.px - g.w * g.ax - 0.5, g.py - g.h * g.ay - 0.5)"))?)?;
+        line.StartAnimation(h!("Size"), &expr(h!("Vector2(g.w + 1, g.h + 1)"))?)?;
+        line.StartAnimation(h!("CornerRadius"), &expr(h!("Vector2(Min(g.r, g.h / 2) + 0.5, Min(g.r, g.h / 2) + 0.5)"))?)?;
+        let shape = c.CreateSpriteShapeWithGeometry(&line)?;
+        shape.SetStrokeThickness(1.0)?;
+        rim.Shapes()?.Append(&shape)?;
 
+        let pieces = c.CreateContainerVisual()?;
         let kids = root.Children()?;
         kids.InsertAtTop(&shadow)?;
+        kids.InsertAtTop(&pieces)?;
         kids.InsertAtTop(&body)?;
         kids.InsertAtTop(&rim)?;
         kids.InsertAtTop(&above)?;
@@ -172,14 +249,23 @@ impl Glass {
             tint,
             shadow,
             rim,
+            pieces,
+            reach: Cell::new(0.0),
             content,
             above,
-            anchor: Cell::new((0.0, 0.0)),
-            values: RefCell::new([Animated::new(0.0); 5]),
-            visible: Cell::new(false),
+            body: Arc::new(Mutex::new(Body {
+                values: [Animated::new(0.0); 5],
+                anchor: (0.0, 0.0),
+                visible: false,
+                fade_until: None,
+                look: Look { blur: 1.0, bezel: 1.0, pull: 0.0, tone: 1.0 },
+                cards: vec![],
+                apart: false,
+                ends: None,
+                bell: None,
+            })),
             pressed: Cell::new(false),
             lifted: Cell::new(0.0),
-            fade_until: Cell::new(None),
             frost: RefCell::new(None),
         })
     }
@@ -193,6 +279,84 @@ impl Glass {
         self.backdrop.Parent()?.Children()?.InsertAbove(&v, &self.backdrop)?;
         self.frost.replace(Some(v));
         Ok(())
+    }
+    fn body(&self) -> std::sync::MutexGuard<'_, Body> {
+        self.body.lock().unwrap()
+    }
+    /// For an owner who drives `px` and `w` with a formula of its own: the same one, for others.
+    pub fn follow(&self, ends: impl Fn(Instant) -> (f32, f32) + Send + 'static) {
+        self.body().ends = Some(Box::new(ends));
+    }
+    /// Have it painted in its new place at once. It would be anyway, but a frame late.
+    pub fn hurry(&self) {
+        if let Some(b) = self.body().bell {
+            b.ring();
+        }
+    }
+    /// Its owner slides it off the screen, or back. There it need not be painted.
+    pub fn away(&self, yes: bool) {
+        self.seen(!yes, yes.then(|| Instant::now() + Duration::from_millis(600)));
+        self.hurry();
+    }
+    /// Smaller pieces lying on it, which bend once more.
+    pub fn cards(&self, all: Vec<Shape>) -> Result<()> {
+        if self.body().cards == all {
+            return Ok(());
+        }
+        if self.body().apart {
+            let c = &self.gfx.compositor;
+            let kids = self.pieces.Children()?;
+            kids.RemoveAll()?;
+            let v2 = |x, y| Vector2 { X: x, Y: y };
+            for Shape { rect: a, radius } in &all {
+                let r = self.reach.get();
+                let shadow = c.CreateSpriteVisual()?;
+                shadow.SetBrush(&self.shadow.Brush()?)?;
+                shadow.SetOffset(Vector3 { X: a.x - r, Y: a.y - r + (r * 0.18).round(), Z: 0.0 })?;
+                shadow.SetSize(v2(a.w + r * 2.0, a.h + r * 2.0))?;
+                shadow.SetOpacity(0.5)?;
+                kids.InsertAtBottom(&shadow)?;
+
+                let geo = c.CreateRoundedRectangleGeometry()?;
+                geo.SetOffset(v2(a.x, a.y))?;
+                geo.SetSize(v2(a.w, a.h))?;
+                geo.SetCornerRadius(v2(*radius, *radius))?;
+                let piece = c.CreateContainerVisual()?;
+                piece.SetSize(self.rim.Size()?)?;
+                piece.SetClip(&c.CreateGeometricClipWithGeometry(&geo)?)?;
+                let (backdrop, tint) = (c.CreateSpriteVisual()?, c.CreateSpriteVisual()?);
+                backdrop.SetBrush(&self.backdrop.Brush()?)?;
+                backdrop.SetSize(self.rim.Size()?)?;
+                tint.SetBrush(&self.tint.Brush()?)?;
+                tint.SetOffset(Vector3 { X: a.x, Y: a.y, Z: 0.0 })?;
+                tint.SetSize(v2(a.w, a.h))?;
+                piece.Children()?.InsertAtTop(&backdrop)?;
+                piece.Children()?.InsertAtTop(&tint)?;
+                kids.InsertAtTop(&piece)?;
+            }
+        }
+        self.body().cards = all;
+        self.hurry();
+        Ok(())
+    }
+    /// Nothing but its cards is glass; between them there is none. For bent glass, after `style`.
+    pub fn apart(&self) -> Result<()> {
+        {
+            let mut b = self.body();
+            b.apart = true;
+            // As much light as a Mac lets through there, though white writing suffers over white.
+            if b.look.tone > 0.0 {
+                b.look.tone = 0.75;
+            }
+        }
+        for v in [&self.backdrop, &self.tint, &self.shadow] {
+            v.SetIsVisible(false)?;
+        }
+        self.rim.SetIsVisible(false)
+    }
+    /// How to bend what is behind it.
+    pub fn look(&self, l: Look) {
+        self.body().look = l;
     }
     /// A formula in which `g` is the shape.
     fn expr(&self, e: &HSTRING) -> Result<ExpressionAnimation> {
@@ -213,6 +377,12 @@ impl Glass {
                 self.backdrop.SetBrush(&brush)?;
             }
             Backdrop::Wallpaper(b) => self.backdrop.SetBrush(b)?,
+            Backdrop::Lens(b, scene) => {
+                scene.add(&self.body);
+                let r = s.shadow_reach;
+                self.look(Look { blur: r * 0.06, bezel: r * 0.6, pull: r * 0.75, tone: tone(p.dark) });
+                self.backdrop.SetBrush(b)?;
+            }
             Backdrop::Solid => self.backdrop.SetBrush(&c.CreateColorBrushWithColor(ui_color(p.solid))?)?,
         }
         if let Some(f) = &*self.frost.borrow() {
@@ -227,7 +397,7 @@ impl Glass {
         }
         // The wallpaper is drawn as if the sprite were the whole screen.
         let expr = |e: &HSTRING| self.expr(e);
-        if let Backdrop::Wallpaper(_) = s.backdrop {
+        if let Backdrop::Wallpaper(_) | Backdrop::Lens(..) = s.backdrop {
             self.backdrop.StopAnimation(h!("Offset"))?;
             self.backdrop.StopAnimation(h!("Size"))?;
             self.backdrop.SetOffset(Vector3::default())?;
@@ -246,12 +416,25 @@ impl Glass {
         let rim = c.CreateLinearGradientBrush()?;
         rim.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
         rim.SetEndPoint(Vector2 { X: 0.0, Y: 1.0 })?;
-        rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(p.rim))?)?;
-        rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(1.0, ui_color(p.rim.alpha(p.rim.a * 0.3)))?)?;
+        let bent = matches!(s.backdrop, Backdrop::Lens(..));
+        let lit: &[(f32, f32)] = if bent { &LIT } else { &[(0.0, 1.0), (1.0, 0.3)] };
+        for &(at, a) in lit {
+            rim.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(at, ui_color(p.rim.alpha(p.rim.a * a)))?)?;
+        }
         self.rim.Shapes()?.GetAt(0)?.cast::<CompositionSpriteShape>()?.SetStrokeBrush(&rim)?;
+        if bent {
+            let dark = c.CreateLinearGradientBrush()?;
+            dark.SetStartPoint(Vector2 { X: 0.0, Y: 0.0 })?;
+            dark.SetEndPoint(Vector2 { X: 0.0, Y: 1.0 })?;
+            for (at, a) in DARK {
+                dark.ColorStops()?.Append(&c.CreateColorGradientStopWithOffsetAndColor(at, ui_color(Color::BLACK.alpha(a)))?)?;
+            }
+            self.rim.Shapes()?.GetAt(1)?.cast::<CompositionSpriteShape>()?.SetStrokeBrush(&dark)?;
+        }
 
         self.shadow.SetBrush(&s.shadow)?;
         let r = s.shadow_reach;
+        self.reach.set(r);
         self.shadow.StartAnimation(h!("Offset"), &expr(&HSTRING::from(format!("Vector3(g.px - g.w * g.ax - {r}, g.py - g.h * g.ay - {r} + {}, 0)", (r * 0.18).round())))?)?;
         self.shadow.StartAnimation(h!("Size"), &expr(&HSTRING::from(format!("Vector2(g.w + {}, g.h + {})", r * 2.0, r * 2.0)))?)
     }
@@ -272,18 +455,18 @@ impl Glass {
     }
 
     fn numbers(&self, s: Shape) -> [f32; 5] {
-        let (ax, ay) = self.anchor.get();
+        let (ax, ay) = self.anchor();
         [s.rect.x + s.rect.w * ax, s.rect.y + s.rect.h * ay, s.rect.w, s.rect.h, s.radius]
     }
 
     /// Change the resting point without moving anything.
     pub fn set_anchor(&self, ax: f32, ay: f32) -> Result<()> {
-        if self.anchor.get() == (ax, ay) {
+        if self.anchor() == (ax, ay) {
             return Ok(());
         }
         let now = Instant::now();
         let shape = self.shape(now);
-        self.anchor.set((ax, ay));
+        self.body().anchor = (ax, ay);
         self.props.InsertScalar(h!("ax"), ax)?;
         self.props.InsertScalar(h!("ay"), ay)?;
         self.move_to(shape, None)
@@ -293,44 +476,43 @@ impl Glass {
     pub fn move_to(&self, s: Shape, spring: Option<Spring>) -> Result<()> {
         let now = Instant::now();
         let target = self.numbers(s);
-        let mut vals = self.values.borrow_mut();
-        for (i, a) in vals.iter_mut().enumerate() {
+        for (i, a) in self.body().values.iter_mut().enumerate() {
             if a.target() == target[i] && (spring.is_some() || a.settled(now)) {
                 continue;
             }
             drive(&self.gfx.compositor, &self.props, NAMES[i], a, target[i], spring, now)?;
         }
+        self.hurry();
         Ok(())
     }
     /// Where it is on screen right now.
     pub fn shape(&self, now: Instant) -> Shape {
-        let v = self.values.borrow();
-        let [px, py, w, h, r] = [0, 1, 2, 3, 4].map(|i| v[i].value(now));
-        let (ax, ay) = self.anchor.get();
-        Shape { rect: rect(px - w * ax, py - h * ay, w, h), radius: r }
+        self.body().shape(now)
     }
     pub fn target(&self) -> Shape {
-        let v = self.values.borrow();
-        let [px, py, w, h, r] = [0, 1, 2, 3, 4].map(|i| v[i].target());
-        let (ax, ay) = self.anchor.get();
+        let [px, py, w, h, r] = self.body().values.map(|v| v.target());
+        let (ax, ay) = self.anchor();
         Shape { rect: rect(px - w * ax, py - h * ay, w, h), radius: r }
     }
     pub fn settled(&self, now: Instant) -> bool {
-        self.values.borrow().iter().all(|v| v.settled(now))
+        self.body().values.iter().all(|v| v.settled(now))
     }
     pub fn visible(&self) -> bool {
-        self.visible.get()
+        self.body().visible
+    }
+    fn seen(&self, visible: bool, fade_until: Option<Instant>) {
+        let mut b = self.body();
+        (b.visible, b.fade_until) = (visible, fade_until);
     }
     pub fn show(&self) -> Result<()> {
-        self.visible.set(true);
-        self.fade_until.set(None);
+        self.seen(true, None);
+        self.hurry();
         self.root.SetIsVisible(true)?;
         fade(&self.root, None, 1.0, Duration::ZERO, Duration::ZERO)?;
         scale(&self.root, None, 1.0, None, Duration::ZERO)
     }
     pub fn hide(&self) -> Result<()> {
-        self.visible.set(false);
-        self.fade_until.set(None);
+        self.seen(false, None);
         self.root.SetIsVisible(false)
     }
     /// Give way a little under the finger.
@@ -356,7 +538,7 @@ impl Glass {
         v.StartAnimation(h!("CenterPoint"), &x)
     }
     pub fn anchor(&self) -> (f32, f32) {
-        self.anchor.get()
+        self.body().anchor
     }
     /// Fade and scale in from the point nearest its owner.
     pub fn pop_in(&self, from: (f32, f32), time: Duration) -> Result<()> {
@@ -372,18 +554,18 @@ impl Glass {
         if time.is_zero() || !self.visible() {
             return self.hide();
         }
-        self.visible.set(false);
-        self.fade_until.set(Some(Instant::now() + time));
+        self.seen(false, Some(Instant::now() + time));
         fade(&self.root, None, 0.0, time, Duration::ZERO)?;
         zoom(&self.root, None, 0.96, time)
     }
     /// On its way out, but still to be seen.
     pub fn leaving(&self) -> bool {
-        self.fade_until.get().is_some()
+        self.body().fade_until.is_some()
     }
     /// Finish a `pop_out`. Returns when to call again.
     pub fn tick(&self, now: Instant) -> Result<Option<Instant>> {
-        match self.fade_until.get() {
+        let until = self.body().fade_until;
+        match until {
             Some(t) if now >= t => self.hide().map(|_| None),
             other => Ok(other),
         }

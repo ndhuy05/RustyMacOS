@@ -13,6 +13,7 @@ runs, and gives the taskbar back when it ends.
 - **Launchpad**, **Mission Control** and an app switcher.
 - **Control Center**: Wi-Fi, Bluetooth, dark mode, brightness, volume and what is playing.
 - **Notification Center** with a calendar.
+- **Liquid Glass**: the Dock, menus and panels bend what is really behind them, as it moves.
 
 Menus and buttons use the names Windows uses, such as **Recycle Bin** and **Sign out**.
 
@@ -61,6 +62,10 @@ within a few seconds. If both are killed, run `rustymacos.exe --restore`.
   programs do not share their own menus.
 - While a program that runs as administrator is in front, Windows hides the keyboard from the shell,
   so Win and Alt+Tab do what they always did.
+- Liquid Glass films the screen without our own windows. Everything the shell draws, from the menu bar
+  to Launchpad, is therefore missing from screenshots and shared screens.
+- It also keeps the graphics card busy, even when transparency effects are off in Windows. Set
+  `live_glass = false` in `config.toml` and restart to have glass that only blurs, without either cost.
 - Pop-up notifications still come from Windows. Notification Center only lists them.
 
 ## Credits
