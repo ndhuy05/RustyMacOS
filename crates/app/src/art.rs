@@ -46,12 +46,12 @@ pub fn trash(gfx: &Gfx, full: bool) -> Option<Rc<Bitmap>> {
             p.svg("M30 26 L42 10 L52 18 L64 9 L72 26 Z", a, 100.0, Color::WHITE.alpha(0.95));
             p.svg_line("M42 10 L47 24 M64 9 L58 24", a, 100.0, 1.2, rgb(0xb8bec6));
         }
-        p.svg("M19 24 L81 24 L74 87 Q73.5 92 68 92 L32 92 Q26.5 92 26 87 Z", a, 100.0, rgb(0xdfe5ea).alpha(0.62));
+        p.svg("M19 24 L81 24 L74 85 Q73.5 90 68 90 L32 90 Q26.5 90 26 85 Z", a, 100.0, rgb(0xdfe5ea).alpha(0.62));
         for x in [0.0f32, 1.0, 2.0, 3.0, 4.0] {
             let (top, foot) = (29.0 + x * 10.5, 33.5 + x * 8.25);
-            p.svg_line(&format!("M{top} 30 L{foot} 86"), a, 100.0, 1.6, Color::WHITE.alpha(0.75));
+            p.svg_line(&format!("M{top} 30 L{foot} 84"), a, 100.0, 1.6, Color::WHITE.alpha(0.75));
         }
-        p.svg_line("M19 24 L81 24 L74 87 Q73.5 92 68 92 L32 92 Q26.5 92 26 87 Z", a, 100.0, 1.6, edge.alpha(0.9));
+        p.svg_line("M19 24 L81 24 L74 85 Q73.5 90 68 90 L32 90 Q26.5 90 26 85 Z", a, 100.0, 1.6, edge.alpha(0.9));
         p.fill(rect(15.0, 20.0, 70.0, 7.0), 3.5, edge);
     })
 }

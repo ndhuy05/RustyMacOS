@@ -22,7 +22,7 @@ pub fn broken(text: &str) -> bool {
 
 impl Default for Config {
     fn default() -> Self {
-        Config { pins: vec![], dock_size: 50.0, magnify: true, autohide: false, keys: true, imported: false }
+        Config { pins: vec![], dock_size: 48.0, magnify: true, autohide: false, keys: true, imported: false }
     }
 }
 

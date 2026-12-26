@@ -18,8 +18,13 @@ pub const LINE: &str = "|";
 const GLIDE: Spring = Spring::new(18.0, 0.86);
 const SWELL: Spring = Spring::new(26.0, 1.0);
 const NOW: Duration = Duration::ZERO;
-/// Between two icons. On a Mac a picture is four fifths as wide as its share of the Dock.
+// These three are measured on Apple's pictures of macOS 26.
+/// Between two icons, on top of the air each icon has around it.
 const GAP: f32 = 4.0;
+/// Above and below the icons.
+const PAD: f32 = 10.0;
+/// Share of the Dock's height.
+const CORNER: f32 = 0.34;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Item {
@@ -56,6 +61,8 @@ pub struct Dock {
     middle: f32,
     /// The glass at rest, in pixels.
     pub rest: Rect,
+    /// Lower edge of the icons, in pixels.
+    foot: f32,
     screen_h: f32,
     pub hover: Option<usize>,
     inside: bool,
@@ -85,9 +92,10 @@ impl Dock {
             props.InsertScalar(n, 0.0)?;
         }
         let (w, h) = s.px();
-        let high = (size + 15.0 * k).round();
+        let pad = (PAD * k).round();
+        let high = size + 2.0 * pad;
         let rest = rect(w / 2.0, (floor * k - high - 5.0 * k).round(), 0.0, high);
-        glass.move_to(Shape { rect: rest, radius: (size * 0.36).round() }, None)?;
+        glass.move_to(Shape { rect: rest, radius: (high * CORNER).round() }, None)?;
         let d = Dock {
             gfx: s.gfx.clone(),
             k,
@@ -101,6 +109,7 @@ impl Dock {
             leaving: vec![],
             middle: w / 2.0,
             rest,
+            foot: rest.bottom() - pad,
             screen_h: h,
             hover: None,
             inside: false,
@@ -124,7 +133,7 @@ impl Dock {
     fn places<'a>(&self, ids: impl Iterator<Item = &'a str>) -> (Vec<f32>, f32, f32) {
         let wide = |id: &str| if id == LINE { 15.0 * self.k } else { self.size + GAP * self.k };
         let widths: Vec<f32> = ids.map(wide).collect();
-        let pad = 5.0 * self.k;
+        let pad = 7.0 * self.k;
         let all: f32 = widths.iter().sum();
         let mut x = self.middle - all / 2.0;
         let (l, r) = (x - pad, x + all + pad);
@@ -141,12 +150,11 @@ impl Dock {
         let (layer, dot) = (self.gfx.layer()?, self.gfx.layer()?);
         let (n, k) = (self.size, self.k);
         let line = item.id == LINE;
-        let foot = self.rest.bottom() - 8.0 * k;
         for v in [&outer, &inner] {
             v.SetSize(Vector2 { X: n, Y: n })?;
             v.SetCenterPoint(at(n / 2.0, n))?;
         }
-        outer.SetOffset(at(0.0, foot - n))?;
+        outer.SetOffset(at(0.0, self.foot - n))?;
         inner.Children()?.InsertAtTop(&layer.visual)?;
         outer.Children()?.InsertAtTop(&inner)?;
         let kids = self.row.Children()?;
@@ -290,11 +298,11 @@ impl Dock {
         if !self.inside {
             return (icon.rest, self.rest.y);
         }
-        (pointer + self.lens.place(d), self.rest.bottom() - 8.0 * self.k - self.size * self.lens.size(d))
+        (pointer + self.lens.place(d), (self.foot - self.size * self.lens.size(d)).min(self.rest.y))
     }
     /// How high the Dock gets, icons under the pointer included.
     pub fn reach(&self) -> f32 {
-        (self.rest.bottom() - 8.0 * self.k - self.size * (1.0 + self.lens.grow)).min(self.rest.y)
+        (self.foot - self.size * (1.0 + self.lens.grow)).min(self.rest.y)
     }
     pub fn bounce(&self, id: &str) {
         if let Some(i) = self.icons.iter().find(|i| i.item.id == id) {
@@ -349,9 +357,8 @@ impl Dock {
     /// Let go. Returns where the icon was put, or `None` if it was pulled out of the Dock.
     pub fn drop_icon(&mut self) -> Result<Option<usize>> {
         let Some((i, to)) = self.dragged.take() else { return Ok(None) };
-        let foot = self.rest.bottom() - 8.0 * self.k;
         let mut icon = self.icons.remove(i);
-        put(&icon.outer, h!("Offset.Y"), foot - self.size)?;
+        put(&icon.outer, h!("Offset.Y"), self.foot - self.size)?;
         self.tie(&icon)?;
         icon.dot.visual.SetOpacity(icon.item.running as u8 as f32)?;
         // Every resting place may have changed, so the next `sync` has to send all of them home.
