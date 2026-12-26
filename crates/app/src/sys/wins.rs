@@ -11,6 +11,7 @@ use windows::Win32::Storage::Packaging::Appx::GetApplicationUserModelId;
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::Com::StructuredStorage::PropVariantToStringAlloc;
 use windows::Win32::System::Threading::*;
+use windows::Win32::UI::HiDpi::*;
 use windows::Win32::UI::Shell::PropertiesSystem::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -142,13 +143,21 @@ fn work(h: isize) -> RECT {
     m.rcWork
 }
 
-pub fn focus(h: isize) {
-    let h = hwnd(h);
+/// Bring a minimized window back.
+pub fn restore(h: isize, how: SHOW_WINDOW_CMD) {
     unsafe {
         // Programs run as administrator, such as Task Manager, refuse the first but take the second.
-        if IsIconic(h).as_bool() && !ShowWindowAsync(h, SW_RESTORE).as_bool() {
-            let _ = PostMessageW(Some(h), WM_SYSCOMMAND, WPARAM(SC_RESTORE as usize), LPARAM(0));
+        if !ShowWindowAsync(hwnd(h), how).as_bool() {
+            let _ = PostMessageW(Some(hwnd(h)), WM_SYSCOMMAND, WPARAM(SC_RESTORE as usize), LPARAM(0));
         }
+    }
+}
+pub fn focus(h: isize) {
+    if unsafe { IsIconic(hwnd(h)) }.as_bool() {
+        restore(h, SW_RESTORE);
+    }
+    let h = hwnd(h);
+    unsafe {
         // Only the program that had the last input may do this.
         press(&[NOTHING]);
         if !SetForegroundWindow(h).as_bool() {
@@ -227,21 +236,26 @@ pub fn place(h: isize, to: Place) {
         if IsZoomed(w).as_bool() || IsIconic(w).as_bool() {
             let _ = ShowWindowAsync(w, SW_RESTORE);
         }
-        let a = work(h);
-        let (aw, ah) = ((a.right - a.left) as f32, (a.bottom - a.top) as f32);
-        let mut outer = RECT::default();
-        if GetWindowRect(w, &mut outer).is_err() {
+        let (mut real, mut outer) = (RECT::default(), RECT::default());
+        if GetWindowRect(w, &mut real).is_err() {
             return;
         }
         let f = frame(h);
+        // In the window's own units: programs that do not scale themselves land elsewhere when an edge reaches a screen with another scale.
+        let ours = SetThreadDpiAwarenessContext(GetWindowDpiAwarenessContext(w));
+        let a = work(h);
+        let _ = GetWindowRect(w, &mut outer);
+        let k = (outer.right - outer.left) as f32 / (real.right - real.left).max(1) as f32;
+        let (aw, ah) = ((a.right - a.left) as f32, (a.bottom - a.top) as f32);
         // The invisible edges, which have to lie outside.
-        let (l, t) = (f.x - outer.left as f32, f.y - outer.top as f32);
-        let (r, b) = (outer.right as f32 - f.right(), outer.bottom as f32 - f.bottom());
+        let (l, t) = ((f.x - real.left as f32) * k, (f.y - real.top as f32) * k);
+        let (r, b) = ((real.right as f32 - f.right()) * k, (real.bottom as f32 - f.bottom()) * k);
         let (x, y, fw, fh) = match to {
             Place::Part(x, y, pw, ph) => (a.left as f32 + aw * x, a.top as f32 + ah * y, aw * pw, ah * ph),
-            Place::Center => (a.left as f32 + (aw - f.w) / 2.0, a.top as f32 + (ah - f.h) / 2.0, f.w, f.h),
+            Place::Center => (a.left as f32 + (aw - f.w * k) / 2.0, a.top as f32 + (ah - f.h * k) / 2.0, f.w * k, f.h * k),
         };
         let _ = SetWindowPos(w, None, (x - l) as i32, (y - t) as i32, (fw + l + r) as i32, (fh + t + b) as i32, SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+        SetThreadDpiAwarenessContext(ours);
     }
 }
 /// The screen a window covers completely, if it does.
