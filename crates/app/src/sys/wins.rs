@@ -175,6 +175,10 @@ pub fn close(h: isize) {
 fn task(pid: u32) -> Option<Owned<HANDLE>> {
     unsafe { OpenProcess(PROCESS_TERMINATE, false, pid).ok().map(|p| Owned::new(p)) }
 }
+/// Whether it is run as administrator. Windows keeps what happens there from us.
+pub fn above(h: isize) -> bool {
+    task(pid(h)).is_none()
+}
 /// The processes of the Store apps whose own window lies in this one, or loose on the desktop.
 fn store_apps(parent: Option<HWND>) -> Vec<u32> {
     let next = |after: Option<HWND>| unsafe { FindWindowExW(parent, after, w!("Windows.UI.Core.CoreWindow"), None) }.ok();

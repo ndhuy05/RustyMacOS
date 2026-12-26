@@ -2,6 +2,7 @@
 //! the shell reads that between two messages, so nothing ever changes halfway through a change.
 use crate::sys::taskbar;
 use crate::sys::util::hwnd;
+use crate::sys::wins;
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::time::Duration;
@@ -14,6 +15,7 @@ use windows::Win32::UI::Accessibility::*;
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
 use windows::Win32::UI::HiDpi::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::Input::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 #[derive(Debug)]
@@ -25,6 +27,8 @@ pub enum Ev {
     Down(isize, f32, f32, bool),
     Up(isize, f32, f32, bool),
     Wheel(f32),
+    /// A button went down on a window of another program. Only heard after `clicks`.
+    Outside,
     /// A key, and whether Ctrl is held.
     Key(u16, bool),
     Char(char),
@@ -119,6 +123,26 @@ pub fn cut(h: isize, parts: &[RECT]) {
         SetWindowRgn(hwnd(h), Some(all), false);
     }
 }
+/// Hear of clicks on other programs too, which still get them.
+// shortcut: a touch screen tells of no clicks here, listen for its touches as well once one is in use.
+pub fn clicks(h: isize, on: bool) {
+    let (flags, to) = if on { (RIDEV_INPUTSINK, hwnd(h)) } else { (RIDEV_REMOVE, HWND::default()) };
+    let mouse = RAWINPUTDEVICE { usUsagePage: 1, usUsage: 2, dwFlags: flags, hwndTarget: to };
+    let _ = unsafe { RegisterRawInputDevices(&[mouse], size_of::<RAWINPUTDEVICE>() as u32) };
+}
+fn clicked_outside(l: LPARAM) -> bool {
+    let (mut r, mut n) = (RAWINPUT::default(), size_of::<RAWINPUT>() as u32);
+    unsafe {
+        let got = GetRawInputData(HRAWINPUT(l.0 as _), RID_INPUT, Some(&mut r as *mut _ as _), &mut n, size_of::<RAWINPUTHEADER>() as u32);
+        let down = RI_MOUSE_LEFT_BUTTON_DOWN | RI_MOUSE_RIGHT_BUTTON_DOWN | RI_MOUSE_MIDDLE_BUTTON_DOWN;
+        if got == u32::MAX || r.header.dwType != RIM_TYPEMOUSE.0 || r.data.mouse.Anonymous.Anonymous.usButtonFlags as u32 & down == 0 {
+            return false;
+        }
+        // Where it was then. By now the pointer may be elsewhere.
+        let at = GetMessagePos();
+        wins::pid(WindowFromPoint(POINT { x: at as i16 as i32, y: (at >> 16) as i16 as i32 }).0 as isize) != std::process::id()
+    }
+}
 pub fn timer(h: isize, id: usize, ms: u32) {
     unsafe {
         if ms == 0 {
@@ -166,6 +190,12 @@ unsafe extern "system" fn each(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
         WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_RBUTTONDOWN | WM_RBUTTONDBLCLK => push(h, Ev::Down(id, at().0, at().1, matches!(m, WM_RBUTTONDOWN | WM_RBUTTONDBLCLK))),
         WM_LBUTTONUP | WM_RBUTTONUP => push(h, Ev::Up(id, at().0, at().1, m == WM_RBUTTONUP)),
         WM_MOUSEWHEEL => push(h, Ev::Wheel((w.0 >> 16) as i16 as f32 / 120.0)),
+        WM_INPUT => {
+            if clicked_outside(l) {
+                push(h, Ev::Outside);
+            }
+            return unsafe { DefWindowProcW(h, m, w, l) };
+        }
         // Clicking us does not take the keyboard away from the program in front.
         WM_MOUSEACTIVATE => return LRESULT(MA_NOACTIVATE as isize),
         WM_KEYDOWN | WM_SYSKEYDOWN => push(h, Ev::Key(w.0 as u16, ctrl())),

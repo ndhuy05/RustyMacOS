@@ -61,7 +61,8 @@ within a few seconds. If both are killed, run `rustymacos.exe --restore`.
 - The menus of an app are the same for every app. They send the usual shortcuts, because Windows
   programs do not share their own menus.
 - While a program that runs as administrator is in front, Windows hides the keyboard from the shell,
-  so Win and Alt+Tab do what they always did.
+  so Win and Alt+Tab do what they always did. Nothing scrolls next to an open Control Center then.
+- On a touch screen, a tap outside Control Center may not close it.
 - Liquid Glass films the screen without our own windows. Everything the shell draws, from the menu bar
   to Launchpad, is therefore missing from screenshots and shared screens.
 - It also keeps the graphics card busy, even when transparency effects are off in Windows. Set

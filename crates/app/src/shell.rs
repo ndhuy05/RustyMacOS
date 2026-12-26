@@ -354,14 +354,20 @@ impl Shell {
     }
     /// Tell Windows which places take clicks.
     fn cut(&self) {
+        // Next to Control Center, the windows of other programs still scroll.
+        let aside = matches!((&self.hold, self.pop.as_ref().map(|p| &p.kind)), (Hold::Nothing, Some(Kind::Control))) && !wins::above(self.front);
+        win::clicks(self.main, aside);
         for (i, s) in self.screens.iter().enumerate() {
             let (w, h) = (s.px().0 as i32, s.px().1 as i32);
-            if self.pop.is_some() || !matches!(self.hold, Hold::Nothing) {
+            if !aside && (self.pop.is_some() || !matches!(self.hold, Hold::Nothing)) {
                 // A click anywhere else closes what is open.
                 win::cut(s.input, &[RECT { left: 0, top: 0, right: w, bottom: h }]);
                 continue;
             }
             let mut parts = vec![RECT { left: 0, top: 0, right: w, bottom: (BAR * s.k) as i32 }];
+            for r in self.pop.iter().filter(|p| p.on == i).flat_map(|p| &p.panels).map(|q| q.r.scale(s.k)) {
+                parts.push(RECT { left: r.x as i32, top: r.y as i32, right: r.right() as i32, bottom: r.bottom() as i32 });
+            }
             if let Some(d) = self.docks.get(i) {
                 let a = d.area();
                 let top = if d.away { h - 2 } else { a.y as i32 };
@@ -400,6 +406,7 @@ impl Shell {
         // While something of ours has the keyboard, the program before still counts.
         if f != 0 && wins::pid(f) != std::process::id() {
             self.front = f;
+            self.todo |= P_CUT;
             let (exe, aumid) = wins::owner(f);
             let app = self.app_of(&Win { hwnd: f, title: String::new(), exe, aumid, min: false });
             // Helpers without a window of their own do not count as apps.
@@ -617,6 +624,11 @@ impl Shell {
                     self.up(right);
                 }
                 Ev::Wheel(d) => self.wheel(d),
+                Ev::Outside => {
+                    if matches!(self.pop.as_ref().map(|p| &p.kind), Some(Kind::Control)) {
+                        self.close(false);
+                    }
+                }
                 Ev::Key(k, ctrl) => self.key(k, ctrl),
                 Ev::Char(c) => self.typed(c),
                 Ev::Blur => {
@@ -994,6 +1006,9 @@ impl Shell {
         if self.mouse.is_some_and(|m| m.0 != i) {
             return;
         }
+        if self.hot().is_some() {
+            self.todo |= P_POP;
+        }
         self.mouse = None;
         self.name_icon(false);
         if let Some(Kind::Menu { pick, .. }) = self.pop.as_mut().map(|p| &mut p.kind) {
@@ -1013,8 +1028,11 @@ impl Shell {
             if let Some((n, spot)) = hit {
                 if let Some(s) = spot.filter(|s| s.slide) {
                     self.slide(n, &s);
-                    self.hold = Hold::Slide(n, s);
-                    win::capture(Some(self.screens[i].input));
+                    // It may have been let go already, where we could not see it.
+                    if win::pressed() {
+                        self.hold = Hold::Slide(n, s);
+                        win::capture(Some(self.screens[i].input));
+                    }
                 }
                 return;
             }
