@@ -1,8 +1,16 @@
 //! How well a name fits what was typed.
 
+/// Vietnamese input turns `downloads` into `dơnloads` and `restart` into `rétart`.
+const ACCENTS: [(char, &str); 7] = [('a', "àáảãạăằắẳẵặâầấẩẫậ"), ('e', "èéẻẽẹêềếểễệ"), ('i', "ìíỉĩị"), ('o', "òóỏõọôồốổỗộơờớởỡợ"), ('u', "ùúủũụưừứửữự"), ('y', "ỳýỷỹỵ"), ('d', "đ")];
+
+fn plain(s: &str) -> String {
+    let one = |c: char| ACCENTS.iter().find(|a| !c.is_ascii() && a.1.contains(c)).map_or(c, |a| a.0);
+    s.to_lowercase().chars().map(one).collect()
+}
+
 /// Higher is better; `None` when it does not fit at all.
 pub fn score(query: &str, name: &str) -> Option<i32> {
-    let (q, n) = (query.trim().to_lowercase(), name.to_lowercase());
+    let (q, n) = (plain(query.trim()), plain(name));
     if q.is_empty() {
         return None;
     }
@@ -69,5 +77,11 @@ mod tests {
     fn letters_beyond_ascii() {
         assert!(score("tài", "Tài liệu").is_some());
         assert!(score("ệ", "Tài liệu").is_none());
+    }
+    #[test]
+    fn typed_with_vietnamese_input_on() {
+        for (typed, name) in [("dơnloads", "Downloads"), ("rétart", "Restart"), ("shut dơn", "Shut down"), ("tai lieu", "Tài liệu"), ("đia", "Dia")] {
+            assert!(score(typed, name).is_some(), "{typed}");
+        }
     }
 }
