@@ -1067,8 +1067,10 @@ impl Shell {
             return;
         }
         let had = self.pop.is_some();
-        self.close(false);
-        if !on_dock {
+        // A second click on Apps closes them again.
+        let again = big && !right && on_dock && self.docks[i].hover.is_some_and(|n| self.docks[i].id(n) == LAUNCHPAD);
+        self.close(again);
+        if !on_dock || again {
             return;
         }
         let d = &mut self.docks[i];
@@ -1141,9 +1143,11 @@ impl Shell {
         match (spot, &p.kind) {
             (Some(Some(a)), _) => self.act(a),
             (Some(None), _) => {}
-            (None, Kind::Launchpad(l)) => match l.at(&self.screens[p.on], x, y) {
-                Some(id) => self.act(Act::Launch(id)),
-                None => self.close(true),
+            (None, Kind::Launchpad(l)) => match (l.at(&self.screens[p.on], x, y), l.dot(&self.screens[p.on], x, y)) {
+                _ if p.on != i => self.close(true),
+                (Some(id), _) => self.act(Act::Launch(id)),
+                (None, Some(n)) => self.turn(n),
+                _ => self.close(true),
             },
             (None, Kind::Overview(o)) => match o.at(x, y).filter(|_| p.on == i) {
                 Some(h) => self.leave_overview(Some(h)),
