@@ -869,6 +869,8 @@ impl Shell {
         let k = self.screens[i].k;
         let (px, py, x, y) = (x, y, x / k, y / k);
         let before = self.hot();
+        // Windows also says so when something opens under a pointer that rests. The keys may be in use then.
+        let rests = self.mouse.map_or(self.pop.is_some(), |m| m == (i, x, y));
         self.mouse = Some((i, x, y));
         match &self.hold {
             Hold::Slide(p, spot) => {
@@ -919,7 +921,7 @@ impl Shell {
             }
             _ => {}
         }
-        if let Some(p) = &mut self.pop {
+        if let Some(p) = self.pop.as_mut().filter(|_| !rests) {
             let mut again = false;
             let on = p.on == i;
             let spot = p.panels.first().filter(|_| on).and_then(|q| q.at(x, y).map(|s| s.act.clone()));
@@ -947,7 +949,7 @@ impl Shell {
             self.todo |= P_POP | P_PEEK;
         }
         // With one menu open, the others open under the pointer.
-        if matches!(self.pop.as_ref().map(|p| &p.kind), Some(Kind::Menu { bar: true, .. })) && y < BAR {
+        if !rests && matches!(self.pop.as_ref().map(|p| &p.kind), Some(Kind::Menu { bar: true, .. })) && y < BAR {
             if let Some(Spot { act: Act::Menu(w), r, .. }) = self.screens[i].bar_spots.iter().find(|s| s.r.contains(x, y)).cloned() {
                 if !matches!(self.pop.as_ref().map(|p| &p.kind), Some(Kind::Menu { which, .. }) if *which == w) {
                     self.open_menu(w, i, r);
