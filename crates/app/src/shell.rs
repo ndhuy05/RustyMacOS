@@ -1366,13 +1366,7 @@ impl Shell {
             Act::Place(h, p) => wins::place(h, p),
             Act::Hide(id) => self.windows_of(&id).iter().for_each(|w| wins::minimize(w.hwnd)),
             Act::HideOthers(id) => self.wins.iter().filter(|w| !w.min && self.app_of(w).0 != id).for_each(|w| wins::minimize(w.hwnd)),
-            Act::ShowAll => {
-                for w in self.wins.iter().rev().filter(|w| w.min) {
-                    unsafe {
-                        let _ = ShowWindowAsync(hwnd(w.hwnd), SW_SHOWNOACTIVATE);
-                    }
-                }
-            }
+            Act::ShowAll => self.wins.iter().rev().filter(|w| w.min).for_each(|w| wins::restore(w.hwnd, SW_SHOWNOACTIVATE)),
             Act::End(id) => self.tasks(&id).into_iter().for_each(wins::end),
             Act::QuitApp(id) => self.windows_of(&id).iter().for_each(|w| wins::close(w.hwnd)),
             Act::Press(k) => util::press(k),
