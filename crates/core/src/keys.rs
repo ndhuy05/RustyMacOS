@@ -54,6 +54,8 @@ pub struct Keys {
     alt: bool,
     shift: bool,
     switching: bool,
+    /// Enter has not been let go since it was pressed.
+    enter: bool,
     /// Keys whose press was swallowed: their release has to go the same way.
     taken: Vec<u32>,
 }
@@ -66,11 +68,12 @@ impl Keys {
             self.taken.retain(|t| *t != code);
             return Out { swallow, ..self.up(key) };
         }
+        let held = key == Key::Enter && self.enter;
         let mut out = self.down(key, menu);
         // Held down, it goes on being ours, even when the menu it was for has closed.
         if self.taken.contains(&code) {
             out.swallow = true;
-        } else if out.swallow {
+        } else if out.swallow && !held {
             self.taken.push(code);
         }
         out
@@ -88,6 +91,7 @@ impl Keys {
             _ => {}
         }
         let lone = std::mem::take(&mut self.lone);
+        let again = key == Key::Enter && std::mem::replace(&mut self.enter, true);
         if key == Key::Print || key == Key::S && self.win && self.shift {
             return Out { act: Some(Do::Snap), ..Out::default() };
         }
@@ -102,6 +106,10 @@ impl Keys {
                 }
                 _ => Out::default(),
             };
+        }
+        // It may have opened a question such as "Shut down?", and must not answer that as well.
+        if menu && again {
+            return Out { swallow: true, ..Out::default() };
         }
         if menu && matches!(key, Key::Esc | Key::Enter | Key::Left | Key::Right | Key::Up | Key::Down) {
             return take(Do::Menu(key));
@@ -131,6 +139,10 @@ impl Keys {
             }
             Key::Shift => {
                 self.shift = false;
+                Out::default()
+            }
+            Key::Enter => {
+                self.enter = false;
                 Out::default()
             }
             _ => Out::default(),
@@ -201,6 +213,15 @@ mod tests {
         run(&mut k, &[(Key::Alt, true), (Key::Tab, true)]);
         assert!(k.sync(false, false, false));
         assert!(!k.sync(false, false, false));
+    }
+    #[test]
+    fn an_enter_held_down_does_not_answer_the_question_it_opened() {
+        let mut k = Keys::default();
+        assert_eq!(k.feed(13, Key::Enter, true, false), Out::default(), "picked in Spotlight");
+        assert_eq!(k.feed(13, Key::Enter, true, true), Out { swallow: true, ..Out::default() });
+        assert!(!k.feed(13, Key::Enter, false, true).swallow, "the program that saw the press has to see the release");
+        assert_eq!(k.feed(13, Key::Enter, true, true).act, Some(Do::Menu(Key::Enter)), "picked in a menu");
+        assert_eq!(k.feed(13, Key::Enter, true, true), Out { swallow: true, ..Out::default() });
     }
     #[test]
     fn a_key_taken_once_stays_taken_until_it_is_let_go() {
