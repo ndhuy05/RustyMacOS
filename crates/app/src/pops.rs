@@ -1085,8 +1085,10 @@ impl Shell {
             let ink = if ui.apart { Color::WHITE } else { ui.t.text };
             if ui.apart {
                 // There may be a white window behind it.
-                for (x, y) in [(0.0, 1.0), (1.0, 0.0), (-1.0, 0.0), (0.0, -1.0), (0.0, 2.0)] {
-                    ui.text("Notification Center", r.offset(x, y), 16.3, 700, Color::BLACK.alpha(0.16), Align::Left);
+                for n in 0..24 {
+                    let (y, x) = (n as f32 * std::f32::consts::FRAC_PI_4).sin_cos();
+                    let far = 0.8 * (n / 8 + 1) as f32;
+                    ui.text("Notification Center", r.offset(x * far, y * far + 0.4), 16.3, 700, Color::BLACK.alpha(0.09), Align::Left);
                 }
             }
             ui.text("Notification Center", r, 16.3, 700, ink, Align::Left);
