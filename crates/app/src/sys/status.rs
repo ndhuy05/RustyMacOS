@@ -215,6 +215,12 @@ pub fn clock() -> (String, SYSTEMTIME) {
     }
 }
 
+/// Some computers and power plans have no sleep at all.
+pub fn can_sleep() -> bool {
+    let mut c = SYSTEM_POWER_CAPABILITIES::default();
+    // Modern Standby does not count as suspending.
+    unsafe { IsPwrSuspendAllowed() || GetPwrCapabilities(&mut c) && c.AoAc }
+}
 pub fn sleep() {
     super::util::spawn("sleep", || unsafe {
         let _ = SetSuspendState(false, false, false);

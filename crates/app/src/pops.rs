@@ -614,6 +614,9 @@ impl Shell {
             ("Dark mode", Act::Dark),
         ];
         for (n, o) in search::best(q, &own, |o| o.0, 2) {
+            if o.1 == Act::Sleep && !status::can_sleep() {
+                continue;
+            }
             let pic = match o.0 {
                 "Downloads" => Pic::App(DOWNLOADS.into()),
                 "All apps" => Pic::App(LAUNCHPAD.into()),
