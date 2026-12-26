@@ -51,7 +51,7 @@ fn sample(px: &[u8], n: usize, x: f32, y: f32) -> [f32; 4] {
 }
 
 /// Share of the canvas the tile takes; the rest is air, as in macOS icons.
-pub const TILE: f32 = 0.86;
+pub const TILE: f32 = 0.8;
 
 /// An `n`×`n` icon as an `out`×`out` one: tile, air around it and all.
 pub fn tile(px: &[u8], n: usize, out: usize, dark: bool) -> Vec<u8> {
@@ -152,9 +152,9 @@ mod tests {
     fn a_full_square_loses_only_its_corners() {
         let t = tile(&[10, 20, 200, 255].repeat(64 * 64), 64, 128, false);
         assert_eq!(at(&t, 128, 0.5, 0.5), [10, 20, 200, 255]);
-        assert_eq!(at(&t, 128, 0.5, 0.1), [10, 20, 200, 255]);
-        assert_eq!(at(&t, 128, 0.09, 0.09)[3], 0);
-        assert_eq!(at(&t, 128, 0.01, 0.5)[3], 0);
+        assert_eq!(at(&t, 128, 0.5, 0.12), [10, 20, 200, 255]);
+        assert_eq!(at(&t, 128, 0.12, 0.12)[3], 0);
+        assert_eq!(at(&t, 128, 0.09, 0.5)[3], 0);
     }
     #[test]
     fn anything_else_gets_a_tile() {
@@ -167,9 +167,9 @@ mod tests {
         }
         let t = tile(&px, 64, 128, false);
         assert_eq!(at(&t, 128, 0.5, 0.5), [0, 0, 255, 255], "centred and enlarged");
-        let rim = at(&t, 128, 0.5, 0.1);
+        let rim = at(&t, 128, 0.5, 0.12);
         assert!(rim[3] == 255 && rim[0] > 220, "{rim:?}");
-        assert!(at(&tile(&px, 64, 128, true), 128, 0.5, 0.1)[0] < 80);
+        assert!(at(&tile(&px, 64, 128, true), 128, 0.5, 0.12)[0] < 80);
         // Nothing to see at all is a bare tile, not a crash.
         assert_eq!(at(&tile(&[0; 16 * 16 * 4], 16, 32, false), 32, 0.5, 0.5)[3], 255);
     }

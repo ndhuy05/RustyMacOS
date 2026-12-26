@@ -6,7 +6,7 @@ use crate::sys::util::clipboard;
 use crate::sys::{status, wins};
 use crate::ui::{Panel, Screen, BAR, MEDIUM, REGULAR};
 use crate::win;
-use rusty_core::{calc, layout, search};
+use rusty_core::{calc, icon, layout, search};
 use smooth_compose::glass::{fade, go, zoom};
 use smooth_compose::parts::Frame;
 use smooth_compose::*;
@@ -409,7 +409,10 @@ impl Shell {
                     let (c, f) = (cell(s, i), face(cell(s, i)));
                     match self.icon(id) {
                         Some(b) => p.image_fit(&b, f, 1.0),
-                        None => p.fill(f.inset(f.w * 0.07, f.h * 0.07), f.w * 0.2, Color::WHITE.alpha(0.12)),
+                        None => {
+                            let air = f.w * (1.0 - icon::TILE) / 2.0;
+                            p.fill(f.inset(air, air), f.w * 0.2, Color::WHITE.alpha(0.12));
+                        }
                     }
                     p.text(name, rect(c.x + 6.0, f.bottom() + 2.0, c.w - 12.0, 20.0), TextStyle { size: 13.0, weight: MEDIUM, align: Align::Center, color: Color::WHITE, wrap: false });
                 }
