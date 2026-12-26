@@ -7,7 +7,7 @@ use crate::sys::status::{self, Battery, Net, Playing};
 use crate::sys::tray::{self, Extra};
 use crate::sys::util::{self, hwnd, reg_set_u32, PERSONAL};
 use crate::sys::wins::{self, Win};
-use crate::sys::{apps, install, keys, notes, taskbar};
+use crate::sys::{apps, icons, install, keys, notes, taskbar};
 use crate::ui::{Panel, Screen, Spot, Theme, BAR, MEDIUM};
 use crate::win::{self, Ev};
 use crate::{art, menus};
@@ -156,7 +156,7 @@ pub struct Shell {
     pub tell: Tell,
     rx: Receiver<Msg>,
     jobs: Sender<Job>,
-    pictures: Sender<Job>,
+    pictures: Sender<(String, String)>,
     /// The latest value of a slider, for the thread that sets it.
     wanted: Arc<Mutex<[Option<f32>; 2]>>,
 }
@@ -223,7 +223,10 @@ impl Shell {
             ticks: 0,
             signature: String::new(),
             jobs: worker("jobs", tell.clone()),
-            pictures: worker("icons", tell.clone()),
+            pictures: icons::loader({
+                let tell = tell.clone();
+                move |id, px| tell.send(Msg::Icon(id, px))
+            }),
             tell,
             rx,
             wanted: Arc::default(),
@@ -275,11 +278,8 @@ impl Shell {
             return b.clone();
         }
         self.icons.borrow_mut().insert(id.into(), None);
-        let id = id.to_string();
-        let _ = self.pictures.send(Box::new(move |t| {
-            let px = apps::picture(if id == FINDER { apps::EXPLORER } else { &id });
-            t.send(Msg::Icon(id, px));
-        }));
+        let app = if id == FINDER { apps::EXPLORER } else { id };
+        let _ = self.pictures.send((id.into(), app.into()));
         None
     }
     fn save(&self) {

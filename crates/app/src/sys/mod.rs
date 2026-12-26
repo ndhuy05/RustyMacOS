@@ -1,6 +1,7 @@
 //! Everything that talks to Windows and draws nothing.
 pub mod apps;
 pub mod guard;
+pub mod icons;
 pub mod install;
 pub mod keys;
 pub mod notes;
