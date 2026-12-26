@@ -6,6 +6,7 @@ mod dock;
 mod menus;
 mod pops;
 mod shell;
+mod signs;
 mod sys;
 mod ui;
 mod win;

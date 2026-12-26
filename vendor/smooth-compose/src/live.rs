@@ -5,7 +5,7 @@
 //! Our windows are left out of the film, but it still delivers a new frame whenever they change. To
 //! paint on every frame would therefore never end: we only do it when the glass has moved or the
 //! pixels behind it are others than before.
-use crate::glass::{Body, Pane};
+use crate::glass::{Body, Pane, Part};
 use smooth_shapes::{rect, Rect};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, Weak};
@@ -31,6 +31,10 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 const FORMAT: DXGI_FORMAT = DXGI_FORMAT_B8G8R8A8_UNORM;
 /// Painted around the glass as well, because the compositor is a frame ahead of us while it grows.
 const SPARE: f32 = 32.0;
+/// How far the rim bends what is behind it, in points. `lens.hlsl` has this number too.
+const REACH: f32 = 78.0;
+/// How strong the patch behind writing on the switcher is.
+pub const UNDER: f32 = 0.3;
 
 /// The finished picture of a screen, for `CreateCompositionSurfaceForSwapChain`.
 pub struct Picture(pub IDXGISwapChain1);
@@ -39,17 +43,107 @@ unsafe impl Send for Picture {}
 
 type Tell = Box<dyn Fn(isize, Option<Picture>) + Send>;
 
-/// How a piece of glass treats what is behind it, in pixels.
+/// The kinds of glass macOS 27 has.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Make {
+    /// The Dock.
+    Dock,
+    /// The app switcher: the same glass, cut out on its own.
+    Switcher,
+    /// A tile of Control Center.
+    Tile,
+    Menu,
+    /// The same glass, but it stands higher.
+    Dialog,
+    /// A name above the Dock, with a tip that points at its icon.
+    Label,
+    Note,
+    /// The field of Spotlight, and what is found with it. The writing on both is white in either mode.
+    Field,
+    Night,
+}
+
+/// How a piece of glass treats what is behind it. Lengths are in pixels. Pairs are for its upper and
+/// lower edge.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Look {
     pub blur: f32,
-    /// Width of the round rim.
-    pub bezel: f32,
-    /// How far the rim looks inwards.
-    pub pull: f32,
-    /// Keeps white writing readable: the most light that may come through, 0 to 1. Below zero it is
-    /// the most darkness, for black writing.
-    pub tone: f32,
+    /// Share of the light from behind that gets through.
+    pub light: [f32; 2],
+    /// How much stronger colours get compared to that.
+    pub colour: f32,
+    /// Light of its own.
+    pub own: [f32; 2],
+    /// The line where the edge faces up or down, and the soft glow inside it.
+    pub shine: f32,
+    pub glow: f32,
+    /// The dark line around it: everywhere, and on top of that at the sides.
+    pub dark: [f32; 2],
+    /// Height of the tip below it.
+    pub tail: f32,
+    /// Pixels in a point.
+    pub unit: f32,
+}
+
+impl Make {
+    /// The Dock, the switcher and the tiles are fitted to pictures of macOS 27 that show the same place
+    /// with and without the glass. The others are clearer than there, as far as writing stays readable.
+    /// Colours are weaker than there: a Mac makes them stronger than they are behind the glass.
+    pub fn look(self, dark: bool, unit: f32) -> Look {
+        let l = Look { blur: 4.0 * unit, light: [0.73; 2], colour: 1.25, own: [0.156; 2], shine: 0.0, glow: 0.05, dark: [0.0, 0.0], tail: 0.0, unit };
+        let both = |light: f32, own: f32| ([light; 2], [own; 2]);
+        let (light, own) = match (self, dark) {
+            (Make::Dock | Make::Switcher, false) => both(0.73, 0.156),
+            // There is no such picture of these two in dark mode, so this is a guess.
+            (Make::Dock | Make::Switcher, true) => both(0.62, 0.10),
+            // The same in both modes.
+            (Make::Tile, _) => both(0.61, 0.127),
+            (Make::Menu | Make::Dialog | Make::Label | Make::Note, false) => both(0.56, 0.41),
+            (Make::Menu | Make::Dialog | Make::Label | Make::Note, true) => both(0.47, 0.07),
+            (Make::Field, _) => ([0.42, 0.52], [0.02, 0.05]),
+            (Make::Night, _) => ([0.46, 0.52], [0.04, 0.05]),
+        };
+        let l = Look { light, own, ..l };
+        match self {
+            Make::Dock => l,
+            Make::Switcher => Look { blur: 5.0 * unit, shine: 0.25, dark: [0.0, 0.45], ..l },
+            Make::Tile => Look { shine: 0.42, glow: 0.148, dark: [0.0, 0.45], ..l },
+            Make::Menu | Make::Dialog => Look { blur: 6.0 * unit, shine: 0.25, glow: 0.10, dark: [0.1, 0.35], ..l },
+            Make::Label => Look { shine: 0.20, glow: 0.05, dark: [0.1, 0.2], tail: 6.2 * unit, ..l },
+            Make::Note | Make::Field | Make::Night => Look { blur: 5.0 * unit, shine: 0.25, glow: 0.10, dark: [0.1, 0.35], ..l },
+        }
+    }
+    pub fn shade(self, unit: f32) -> Shade {
+        let (blur, black, drop, grow) = match self {
+            // Dims everything around the tiles.
+            Make::Tile => (48.0, 0.098, 0.0, 41.0),
+            Make::Dock | Make::Menu => (9.0, 0.22, 4.0, 0.0),
+            Make::Label => (5.0, 0.12, 2.0, 0.0),
+            Make::Switcher => (20.0, 0.10, 6.0, 0.0),
+            Make::Note => (36.0, 0.25, 4.0, 0.0),
+            Make::Dialog | Make::Field | Make::Night => (21.0, 0.38, 21.0, 0.0),
+        };
+        Shade { blur: blur * unit, black, drop: drop * unit, grow: grow * unit }
+    }
+}
+
+/// The shadow of glass that stands `apart`, in pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Shade {
+    pub blur: f32,
+    pub black: f32,
+    /// How far it lies below what throws it, and how much larger it is on every side.
+    pub drop: f32,
+    pub grow: f32,
+}
+impl Shade {
+    fn cast(&self, by: Rect) -> Rect {
+        by.inset(-self.grow, -self.grow).offset(0.0, self.drop)
+    }
+    /// As far as anything can be seen of it, and of what throws it.
+    pub(crate) fn area(&self, by: Rect) -> Rect {
+        self.cast(by).inset(-2.8 * self.blur, -2.8 * self.blur)
+    }
 }
 
 /// Wakes the thread that paints.
@@ -240,11 +334,16 @@ struct Numbers {
     glass: [f32; 4],
     size: [f32; 2],
     radius: f32,
-    bezel: f32,
-    pull: f32,
+    power: f32,
+    light: [f32; 2],
+    own: [f32; 2],
+    dark: [f32; 2],
+    shine: f32,
+    glow: f32,
+    colour: f32,
     blur: f32,
-    tone: f32,
-    unused: f32,
+    tail: f32,
+    unit: f32,
 }
 
 struct Card {
@@ -258,6 +357,10 @@ struct Card {
     corner: ID3D11VertexShader,
     differ: ID3D11PixelShader,
     lens: ID3D11PixelShader,
+    card: ID3D11PixelShader,
+    shade: ID3D11PixelShader,
+    /// Shadows and soft edges lie on what is there already.
+    over: ID3D11BlendState,
     smooth: ID3D11SamplerState,
     count: ID3D11Query,
 }
@@ -300,6 +403,17 @@ impl Card {
                 MaxLOD: f32::MAX,
                 ..Default::default()
             };
+            let mut over = D3D11_BLEND_DESC::default();
+            over.RenderTarget[0] = D3D11_RENDER_TARGET_BLEND_DESC {
+                BlendEnable: true.into(),
+                SrcBlend: D3D11_BLEND_ONE,
+                DestBlend: D3D11_BLEND_INV_SRC_ALPHA,
+                BlendOp: D3D11_BLEND_OP_ADD,
+                SrcBlendAlpha: D3D11_BLEND_ONE,
+                DestBlendAlpha: D3D11_BLEND_INV_SRC_ALPHA,
+                BlendOpAlpha: D3D11_BLEND_OP_ADD,
+                RenderTargetWriteMask: D3D11_COLOR_WRITE_ENABLE_ALL.0 as u8,
+            };
             let pixels = |name| -> Result<ID3D11PixelShader> { made(|s| device.CreatePixelShader(&compile(name, s!("ps_4_0"))?, None, Some(s))) };
             Ok(Card {
                 film: CreateDirect3D11DeviceFromDXGIDevice(&dxgi)?.cast()?,
@@ -308,6 +422,9 @@ impl Card {
                 corner: made(|s| device.CreateVertexShader(&compile(s!("corner"), s!("vs_4_0"))?, None, Some(s)))?,
                 differ: pixels(s!("differ"))?,
                 lens: pixels(s!("lens"))?,
+                card: pixels(s!("card"))?,
+                shade: pixels(s!("shade"))?,
+                over: made(|b| device.CreateBlendState(&over, Some(b)))?,
                 smooth: made(|s| device.CreateSamplerState(&sampler, Some(s)))?,
                 count: made(|q| device.CreateQuery(&D3D11_QUERY_DESC { Query: D3D11_QUERY_OCCLUSION, MiscFlags: 0 }, Some(q)))?,
                 context: context.ok_or(Error::empty())?,
@@ -316,7 +433,7 @@ impl Card {
             })
         }
     }
-    fn draw(&self, with: &ID3D11PixelShader, from: [Option<ID3D11ShaderResourceView>; 2], to: Option<&ID3D11RenderTargetView>, n: &Numbers) {
+    fn draw(&self, with: &ID3D11PixelShader, over: bool, from: [Option<ID3D11ShaderResourceView>; 2], to: Option<&ID3D11RenderTargetView>, n: &Numbers) {
         let c = &self.context;
         unsafe {
             self.turns.Enter();
@@ -331,6 +448,7 @@ impl Card {
             c.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
             c.VSSetShader(&self.corner, None);
             c.PSSetShader(with, None);
+            c.OMSetBlendState(over.then_some(&self.over), None, u32::MAX);
             c.RSSetViewports(Some(&[D3D11_VIEWPORT { TopLeftX: 0.0, TopLeftY: 0.0, Width: n.size[0], Height: n.size[1], MinDepth: 0.0, MaxDepth: 1.0 }]));
             c.Draw(4, 0);
             self.turns.Leave();
@@ -355,6 +473,46 @@ enum Need {
     Nothing,
     Compare,
     Paint,
+}
+impl Pane {
+    /// All that is painted for it.
+    fn area(&self) -> Rect {
+        let r = self.shape.rect;
+        match self.part {
+            Part::Lens(_) => r.inset(-SPARE, -SPARE),
+            Part::Card(l) => {
+                let r = r.inset(-l.unit - 1.0, -l.unit - 1.0);
+                Rect { h: r.h + l.tail, ..r }
+            }
+            Part::Shade(s) => s.area(r),
+        }
+    }
+    /// Where it matters what is behind it.
+    fn behind(&self) -> Option<Rect> {
+        let (least, l) = match self.part {
+            Part::Lens(l) => (SPARE, l),
+            Part::Card(l) => (0.0, l),
+            Part::Shade(_) => return None,
+        };
+        let r = self.shape.rect;
+        // Thin glass shows on one side what is beyond the other.
+        let over = |side: f32| ((REACH * l.unit - side).max(0.0) + 2.0 * l.blur).max(least);
+        Some(r.inset(-over(r.w), -over(r.h) - l.tail))
+    }
+    fn numbers(&self, area: Rect, size: [f32; 2]) -> Numbers {
+        let s = &self.shape;
+        let most = s.rect.w.min(s.rect.h) / 2.0;
+        let round = s.radius.min(most);
+        let l = match self.part {
+            Part::Lens(l) | Part::Card(l) => l,
+            Part::Shade(s) => return Numbers { area: array(area), glass: array(s.cast(self.shape.rect)), size, light: [s.black; 2], blur: s.blur, ..Default::default() },
+        };
+        // Apple's corners start to bend earlier than a circle that is as round in its middle.
+        let radius = if matches!(self.part, Part::Card(_)) { (round * 1.285).min(most) } else { round };
+        let power = -1.0 / (1.0 - 0.2929 * round / radius.max(1.0)).log2();
+        let Look { blur, light, colour, own, shine, glow, dark, tail, unit } = l;
+        Numbers { area: array(area), glass: array(s.rect), size, radius, power, light, own, dark, shine, glow, colour, blur, tail, unit }
+    }
 }
 /// What glass in these places asks for. `touched` tells whether something may have changed behind it.
 fn need(panes: &[Pane], drawn: &mut Vec<Pane>, touched: bool) -> Need {
@@ -390,6 +548,8 @@ struct Stage {
     /// The smaller ones are still those of an older frame.
     fresh: bool,
     drawn: Vec<Pane>,
+    /// The shadows in the picture. Where they no longer are, they have to be taken out.
+    shades: Vec<Pane>,
     told: bool,
 }
 
@@ -421,7 +581,7 @@ impl Stage {
                 BufferCount: 2,
                 Scaling: DXGI_SCALING_STRETCH,
                 SwapEffect: DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,
-                AlphaMode: DXGI_ALPHA_MODE_IGNORE,
+                AlphaMode: DXGI_ALPHA_MODE_PREMULTIPLIED,
                 ..Default::default()
             };
             let swap = card.factory.CreateSwapChainForComposition(&card.device, &desc, None)?;
@@ -458,6 +618,7 @@ impl Stage {
                 filmed: false,
                 fresh: false,
                 drawn: vec![],
+                shades: vec![],
                 told: false,
             };
             g.film(s.bell, bare)
@@ -481,8 +642,7 @@ impl Stage {
     fn take(&mut self, panes: &[Pane]) -> Result<bool> {
         let mut touched = false;
         while let Ok(f) = self.pool.TryGetNextFrame() {
-            touched |= !self.regions
-                || f.DirtyRegions()?.into_iter().any(|r| panes.iter().any(|p| meets(&p.shape.rect.inset(-SPARE, -SPARE), &rect(r.X as f32, r.Y as f32, r.Width as f32, r.Height as f32))));
+            touched |= !self.regions || f.DirtyRegions()?.into_iter().any(|r| panes.iter().filter_map(Pane::behind).any(|p| meets(&p, &rect(r.X as f32, r.Y as f32, r.Width as f32, r.Height as f32))));
             if let Some(old) = self.next.replace(f) {
                 old.Close()?;
             }
@@ -519,9 +679,9 @@ impl Stage {
     fn differs(&self, card: &Card, panes: &[Pane]) -> Result<bool> {
         unsafe {
             card.context.Begin(&card.count);
-            for p in panes.iter().filter(|p| !p.card) {
-                let n = Numbers { area: array(p.shape.rect.inset(-SPARE, -SPARE)), size: self.size, ..Default::default() };
-                card.draw(&card.differ, self.frames.each_ref().map(|f| Some(f.view.clone())), None, &n);
+            for r in panes.iter().filter_map(Pane::behind) {
+                let n = Numbers { area: array(r), size: self.size, ..Default::default() };
+                card.draw(&card.differ, false, self.frames.each_ref().map(|f| Some(f.view.clone())), None, &n);
             }
             card.context.End(&card.count);
             // Nothing is written until the graphics card has got that far.
@@ -543,30 +703,29 @@ impl Stage {
             let to = card.target(&self.swap.GetBuffer(0)?)?;
             let [w, h] = self.size;
             let mut parts = vec![];
-            // The spare part of one may lie on another, so with several each is painted once more without.
-            let first = panes.iter().filter(|p| !p.card).map(|p| (SPARE, p));
-            let again = panes.iter().filter(|_| panes.len() > 1).map(|p| (0.0, p));
-            for (more, Pane { shape: s, look, .. }) in first.chain(again) {
-                let n = Numbers {
-                    area: array(s.rect.inset(-more, -more)),
-                    glass: array(s.rect),
-                    size: [w, h],
-                    radius: s.radius.min(s.rect.w.min(s.rect.h) / 2.0),
-                    bezel: look.bezel.min(s.rect.w.min(s.rect.h) / 2.0),
-                    pull: look.pull,
-                    blur: look.blur,
-                    tone: look.tone,
-                    ..Default::default()
-                };
-                card.draw(&card.lens, [Some(self.frames[0].view.clone()), None], Some(&to), &n);
+            let put = |with, over, area: Rect, p: &Pane| card.draw(with, over, [Some(self.frames[0].view.clone()), None], Some(&to), &p.numbers(area, [w, h]));
+            let all = |of: fn(&Part) -> bool| panes.iter().filter(move |p| of(&p.part));
+            let lenses = || all(|p| matches!(p, Part::Lens(_)));
+            let shades = || all(|p| matches!(p, Part::Shade(_)));
+            lenses().for_each(|p| put(&card.lens, false, p.area(), p));
+            let gone: Vec<Pane> = self.shades.iter().filter(|p| !panes.contains(p)).copied().collect();
+            // Where a shadow was or is going to be, what was there before has to go.
+            for p in gone.iter().chain(shades()) {
+                let nothing = Pane { part: Part::Shade(Shade { blur: 1.0, black: 0.0, drop: 0.0, grow: 0.0 }), ..*p };
+                put(&card.shade, false, p.area(), &nothing);
             }
-            for p in panes.iter().filter(|p| !p.card) {
-                let area = p.shape.rect.inset(-SPARE, -SPARE);
+            // The spare part of one may lie on another, so with several each is painted once more without.
+            lenses().filter(|_| panes.len() > 1 || !gone.is_empty()).for_each(|p| put(&card.lens, false, p.shape.rect, p));
+            shades().for_each(|p| put(&card.shade, true, p.area(), p));
+            all(|p| matches!(p, Part::Card(_))).for_each(|p| put(&card.card, true, p.area(), p));
+            for p in gone.iter().chain(lenses()).chain(shades()) {
+                let area = p.area();
                 let r = RECT { left: area.x.max(0.0) as i32, top: area.y.max(0.0) as i32, right: area.right().min(w) as i32, bottom: area.bottom().min(h) as i32 };
                 if r.left < r.right && r.top < r.bottom {
                     parts.push(r);
                 }
             }
+            self.shades = shades().copied().collect();
             // The very first picture has to be a whole one.
             let some = if self.told { &mut parts[..] } else { &mut [] };
             let how = DXGI_PRESENT_PARAMETERS { DirtyRectsCount: some.len() as u32, pDirtyRects: some.as_mut_ptr(), ..Default::default() };
@@ -588,7 +747,7 @@ mod tests {
     use super::*;
     #[test]
     fn glass_that_comes_back_is_painted() {
-        let pane = || vec![Pane { shape: crate::Shape { rect: rect(0.0, 0.0, 9.0, 9.0), radius: 2.0 }, look: Look { blur: 1.0, bezel: 1.0, pull: 1.0, tone: 0.0 }, card: false }];
+        let pane = || vec![Pane { shape: crate::Shape { rect: rect(0.0, 0.0, 9.0, 9.0), radius: 2.0 }, part: Part::Lens(Make::Dock.look(false, 1.0)) }];
         let mut drawn = vec![];
         assert_eq!(need(&pane(), &mut drawn, false), Need::Paint);
         drawn = pane();
@@ -597,11 +756,50 @@ mod tests {
         assert_eq!(need(&[], &mut drawn, true), Need::Nothing);
         assert_eq!(need(&pane(), &mut drawn, false), Need::Paint);
     }
+    #[test]
+    fn thin_glass_watches_all_it_shows() {
+        let l = Make::Label.look(false, 2.0);
+        let pane = Pane { shape: crate::Shape { rect: rect(100.0, 500.0, 400.0, 52.0), radius: 26.0 }, part: Part::Card(l) };
+        let r = pane.behind().unwrap();
+        assert!(r.y <= 552.0 - 2.0 * REACH && r.bottom() >= 500.0 + 2.0 * REACH);
+        assert!(r.x > 50.0);
+    }
+    /// Clear enough to see what is behind it, and still readable over the worst of that.
+    #[test]
+    fn no_glass_is_dense() {
+        use Make::*;
+        let linear = |v: f32| ((v + 0.055) / 1.055).powf(2.4) + 0.05;
+        for dark in [false, true] {
+            for make in [Dock, Switcher, Tile, Menu, Dialog, Label, Note, Field, Night] {
+                let l = make.look(dark, 1.0);
+                for (light, own) in l.light.into_iter().zip(l.own) {
+                    assert!(light >= 0.4 && own <= 0.42 && l.blur <= 6.0, "{make:?} {dark} {l:?}");
+                    assert!(light * l.colour < 0.95, "{make:?} {dark} is more colourful than what is behind it");
+                    // Writing is black or white at .9, and pure white on Spotlight. Tiles are as light as on a Mac.
+                    let contrast = match make {
+                        Menu | Dialog | Label | Note if !dark => linear(own) / linear(own * 0.1),
+                        Menu | Dialog | Label | Note => linear(0.9 + 0.1 * (light + own)) / linear(light + own),
+                        Field | Night => linear(1.0) / linear(light + own),
+                        Switcher if !dark => {
+                            let b = own * (1.0 - UNDER) + UNDER;
+                            linear(b) / linear(b * 0.1)
+                        }
+                        Switcher => {
+                            let b = (light + own) * (1.0 - UNDER);
+                            linear(0.9 + 0.1 * b) / linear(b)
+                        }
+                        _ => 9.0,
+                    };
+                    assert!(contrast >= 3.0, "{make:?} {dark} {contrast}");
+                }
+            }
+        }
+    }
     /// A mistake in them would otherwise only show as glass that never comes alive.
     #[test]
     fn shaders_compile() {
         compile(s!("corner"), s!("vs_4_0")).unwrap();
-        for name in [s!("differ"), s!("lens")] {
+        for name in [s!("differ"), s!("lens"), s!("card"), s!("shade")] {
             compile(name, s!("ps_4_0")).unwrap();
         }
         assert_eq!(size_of::<Numbers>() % 16, 0);
