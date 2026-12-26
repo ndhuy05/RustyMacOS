@@ -96,11 +96,17 @@ fn range(h: HANDLE) -> Option<(u32, u32, u32)> {
     let (mut lo, mut now, mut hi) = (0, 0, 0);
     (unsafe { GetMonitorBrightness(h, &mut lo, &mut now, &mut hi) } != 0 && hi > lo).then_some((lo, now, hi))
 }
-pub fn brightness(monitor: isize) -> Option<f32> {
-    external(monitor, range).map(|(lo, now, hi)| now.saturating_sub(lo) as f32 / (hi - lo) as f32).or_else(|| {
-        let mut b = Lcd::default();
-        lcd(LCD_GET, &mut b).then(|| if battery().is_some_and(|b| !b.plugged) { b[2] } else { b[1] } as f32 / 100.0)
-    })
+/// Also whether it is that of the computer's own screen, which stands in for any that does not answer.
+pub fn brightness(monitor: isize) -> (Option<f32>, bool) {
+    if let Some((lo, now, hi)) = external(monitor, range) {
+        return (Some(now.saturating_sub(lo) as f32 / (hi - lo) as f32), false);
+    }
+    let own = own_brightness();
+    (own, own.is_some())
+}
+pub fn own_brightness() -> Option<f32> {
+    let mut b = Lcd::default();
+    lcd(LCD_GET, &mut b).then(|| if battery().is_some_and(|b| !b.plugged) { b[2] } else { b[1] } as f32 / 100.0)
 }
 pub fn set_brightness(monitor: isize, v: f32) {
     let v = v.clamp(0.0, 1.0);

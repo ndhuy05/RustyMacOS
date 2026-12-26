@@ -43,6 +43,7 @@ const ICONS: usize = 6;
 pub const FRAME: usize = 7;
 const RESERVE: usize = 8;
 const PEEK: usize = 9;
+const LEVELS: usize = 10;
 
 /// What has to be painted again.
 const P_BAR: u8 = 1;
@@ -58,8 +59,10 @@ pub enum Msg {
     Apps(Vec<apps::App>, Vec<String>),
     Icon(String, Option<Vec<u8>>),
     Status(Option<Battery>, Option<Net>, bool),
-    Sound(Option<f32>),
-    Bright(Option<f32>),
+    /// The numbers are `Shell::moves` from when the reading was asked for.
+    Sound(Option<f32>, u32),
+    /// With the monitor, if it is the computer's own.
+    Bright(Option<f32>, Option<isize>, u32),
     Radios(Option<bool>, Option<bool>),
     Playing(Option<Playing>),
     Files(Vec<(String, String)>),
@@ -130,6 +133,10 @@ pub struct Shell {
     pub trash_full: bool,
     pub volume: Option<f32>,
     pub bright: Option<f32>,
+    /// The computer's own screen. Any other takes too long to ask again and again.
+    own: Option<isize>,
+    /// How often brightness and volume were changed here. A reading asked for before the last change is out of date.
+    moves: [u32; 2],
     pub radios: (Option<bool>, Option<bool>),
     pub playing: Option<Playing>,
     pub cover: Option<Rc<Bitmap>>,
@@ -196,6 +203,8 @@ impl Shell {
             trash_full: false,
             volume: None,
             bright: None,
+            own: None,
+            moves: [0; 2],
             radios: (None, None),
             playing: None,
             cover: None,
@@ -285,8 +294,8 @@ impl Shell {
         self.signature = Self::sign();
         self.th = Theme::read();
         self.close(false);
-        // Both tell of screens that may be gone.
-        self.mouse = None;
+        // These tell of screens that may be gone.
+        (self.mouse, self.own) = (None, None);
         if !matches!(std::mem::replace(&mut self.hold, Hold::Nothing), Hold::Nothing) {
             win::capture(None);
         }
@@ -715,6 +724,16 @@ impl Shell {
                     win::timer(self.main, SCREENS, 1000);
                 }
             }
+            LEVELS => {
+                let Some(Pop { on, kind: Kind::Control, .. }) = &self.pop else { return };
+                let m = self.screens.get(*on).map(|s| s.mon.id);
+                if m.is_some() && m == self.own {
+                    let n = self.moves[0];
+                    self.job(move |t| t.send(Msg::Bright(status::own_brightness(), m, n)));
+                }
+                // Its answer starts the next round.
+                self.ask_volume();
+            }
             PEEK => self.look_closer(),
             ICONS => {
                 self.icons_due = false;
@@ -772,8 +791,22 @@ impl Shell {
                     self.todo |= P_DOCK;
                 }
             }
-            Msg::Sound(v) => self.volume = v,
-            Msg::Bright(v) => self.bright = v,
+            Msg::Sound(v, n) => {
+                if matches!(self.pop.as_ref().map(|p| &p.kind), Some(Kind::Control)) {
+                    win::timer(self.main, LEVELS, 100);
+                }
+                if v == self.volume || n != self.moves[1] {
+                    return;
+                }
+                self.volume = v;
+            }
+            Msg::Bright(v, own, n) => {
+                self.own = own;
+                if v == self.bright || n != self.moves[0] {
+                    return;
+                }
+                self.bright = v;
+            }
             Msg::Radios(w, b) => self.radios = (w, b),
             Msg::Playing(p) => {
                 if p != self.playing {
@@ -1104,8 +1137,13 @@ impl Shell {
         let v = (x - p.r.x - s.r.x - 6.0 - knob / 2.0) / (s.r.w - 12.0 - knob).max(1.0);
         self.set_level(s.act == Act::Volume, v);
     }
+    fn ask_volume(&self) {
+        let n = self.moves[1];
+        self.job(move |t| t.send(Msg::Sound(status::volume(), n)));
+    }
     fn set_level(&mut self, sound: bool, v: f32) {
         let v = v.clamp(0.0, 1.0);
+        self.moves[sound as usize] += 1;
         *(if sound { &mut self.volume } else { &mut self.bright }) = Some(v);
         self.todo |= P_POP;
         // A screen takes a while to change, so only the latest value is sent.
@@ -1387,13 +1425,17 @@ impl Shell {
         match a {
             Act::Control => {
                 let m = self.pop.as_ref().and_then(|p| self.screens.get(p.on)).map_or(0, |s| s.mon.id);
-                self.job(|t| t.send(Msg::Sound(status::volume())));
+                self.ask_volume();
                 self.job(|t| t.send(Msg::Playing(status::playing())));
                 self.job(|t| {
                     let r = status::radios();
                     t.send(Msg::Radios(r.0, r.1));
                 });
-                self.job(move |t| t.send(Msg::Bright(status::brightness(m))));
+                let n = self.moves[0];
+                self.job(move |t| {
+                    let (v, own) = status::brightness(m);
+                    t.send(Msg::Bright(v, own.then_some(m), n));
+                });
             }
             Act::Notes => self.job(|t| t.send(Msg::Notes(notes::read()))),
             Act::Spotlight if self.files_at.is_none_or(|t| t.elapsed() > Duration::from_secs(300)) => {
