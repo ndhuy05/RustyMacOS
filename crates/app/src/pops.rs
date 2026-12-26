@@ -278,8 +278,16 @@ impl Shell {
                 Act::Launchpad => self.launchpad(on),
                 Act::Overview => self.overview(on),
                 Act::Control => {
-                    let r = rect(s.w - 332.0 - 8.0, BAR + 6.0, 332.0, 372.0);
-                    plain(Kind::Control, glass(r, 24.0)?, (r.right() - 60.0, r.y))
+                    let mut r = rect(s.w - 332.0 - 8.0, BAR + 6.0, 332.0, 372.0);
+                    if self.th.live {
+                        // Without a panel around them the tiles themselves keep their distance.
+                        (r.x, r.y) = (r.x + 6.0, r.y - 4.0);
+                    }
+                    let p = glass(r, 24.0)?;
+                    if self.th.live {
+                        p.glass.apart()?;
+                    }
+                    plain(Kind::Control, p, (r.right() - 60.0, r.y))
                 }
                 Act::Notes => {
                     let r = rect(s.w - 320.0 - 8.0, BAR + 6.0, 320.0, 262.0);
@@ -967,7 +975,7 @@ impl Shell {
             if over {
                 ui.p.fill(r, 18.0, ui.t.hover);
             }
-            ui.icon(g, rect(r.x, r.y + 7.0, r.w, 26.0), 18.0, if lit { ui.t.accent } else { ui.t.text });
+            ui.icon(g, rect(r.x, r.y + 7.0, r.w, 26.0), 18.0, if lit { rgb(0x7cc4ff) } else { ui.t.text });
             ui.text(name, rect(r.x, r.y + 34.0, r.w, 16.0), 10.0, MEDIUM, ui.t.text, Align::Center);
         }
         for (name, v, g, act) in [("Brightness", self.bright, '\u{E706}', Act::Brightness), ("Volume", self.volume, '\u{E767}', Act::Volume)] {

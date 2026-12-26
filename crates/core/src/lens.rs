@@ -22,6 +22,10 @@ impl Lens {
         let u = d.clamp(-self.reach, self.reach);
         d + self.grow * (u / 2.0 + self.reach / (2.0 * PI) * (PI * u / self.reach).sin())
     }
+    /// Where something is shown that rests at `at`, with the pointer at `p` and `k` of the effect on.
+    pub fn shown(&self, at: f32, p: f32, k: f32) -> f32 {
+        at + k * (self.place(at - p) - (at - p))
+    }
     /// The same two as formulas for the compositor. `at` is a resting place there; `l.p` is the
     /// pointer and `l.k` how much of the effect is on, 0 to 1.
     pub fn size_expr(&self, at: &str) -> String {
@@ -57,6 +61,12 @@ mod tests {
                 assert!(room >= need, "icons {i} and {} at {p}: {room} < {need}", i + 1);
             }
         }
+    }
+    #[test]
+    fn half_the_effect_moves_half_the_way() {
+        assert_eq!(L.shown(400.0, 330.0, 0.0), 400.0);
+        assert_eq!(L.shown(400.0, 330.0, 1.0), 330.0 + L.place(70.0));
+        assert_eq!(L.shown(400.0, 330.0, 0.5), (400.0 + L.shown(400.0, 330.0, 1.0)) / 2.0);
     }
     #[test]
     fn far_icons_only_move() {

@@ -5,10 +5,11 @@ use rusty_core::lens::Lens;
 use smooth_compose::glass::{fade, go, put, scale};
 use smooth_compose::play::hop;
 use smooth_compose::*;
-use smooth_motion::Spring;
+use smooth_motion::{Animated, Spring};
 use smooth_shapes::color::Color;
 use smooth_shapes::{rect, Rect};
 use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::UI::Composition::*;
@@ -30,6 +31,14 @@ const CORNER: f32 = 0.34;
 pub struct Item {
     pub id: String,
     pub running: bool,
+}
+
+/// The numbers in `Dock::props` again, for those who cannot ask the compositor.
+struct Stretch {
+    p: f32,
+    k: Animated,
+    l: Animated,
+    r: Animated,
 }
 
 struct Icon {
@@ -56,6 +65,7 @@ pub struct Dock {
     glass: Glass,
     /// `p`: the pointer, `k`: how much the icons swell, `l` and `r`: the resting ends.
     props: CompositionPropertySet,
+    stretch: Arc<Mutex<Stretch>>,
     icons: Vec<Icon>,
     leaving: Vec<(ContainerVisual, ContainerVisual, Instant)>,
     middle: f32,
@@ -91,6 +101,14 @@ impl Dock {
         for n in [h!("p"), h!("k"), h!("l"), h!("r")] {
             props.InsertScalar(n, 0.0)?;
         }
+        let stretch = Arc::new(Mutex::new(Stretch { p: 0.0, k: Animated::new(0.0), l: Animated::new(0.0), r: Animated::new(0.0) }));
+        let same = stretch.clone();
+        glass.follow(move |now| {
+            let s = same.lock().unwrap();
+            let k = s.k.value(now);
+            (lens.shown(s.l.value(now), s.p, k), lens.shown(s.r.value(now), s.p, k))
+        });
+        glass.look(Look { blur: 0.6 * k, bezel: 20.0 * k, pull: 26.0 * k, tone: 0.5 });
         let (w, h) = s.px();
         let pad = (PAD * k).round();
         let high = size + 2.0 * pad;
@@ -105,6 +123,7 @@ impl Dock {
             row,
             glass,
             props,
+            stretch,
             icons: vec![],
             leaving: vec![],
             middle: w / 2.0,
@@ -240,6 +259,9 @@ impl Dock {
     }
     fn ends(&mut self, l: f32, r: f32, on: Option<Spring>) -> Result<()> {
         self.rest = rect(l, self.rest.y, r - l, self.rest.h);
+        let mut s = self.stretch.lock().unwrap();
+        s.l.go(Instant::now(), l, on);
+        s.r.go(Instant::now(), r, on);
         go(&self.props, h!("l"), None, l, on, NOW)?;
         go(&self.props, h!("r"), None, r, on, NOW)
     }
@@ -282,11 +304,15 @@ impl Dock {
     pub fn pointer(&mut self, x: Option<f32>) -> Result<bool> {
         if let Some(x) = x {
             self.props.InsertScalar(h!("p"), x)?;
+            self.stretch.lock().unwrap().p = x;
         }
         if x.is_some() != self.inside {
             self.inside = x.is_some();
-            go(&self.props, h!("k"), None, self.inside as u8 as f32, Some(SWELL), NOW)?;
+            let k = self.inside as u8 as f32;
+            self.stretch.lock().unwrap().k.go(Instant::now(), k, Some(SWELL));
+            go(&self.props, h!("k"), None, k, Some(SWELL), NOW)?;
         }
+        self.glass.hurry();
         let was = self.hover;
         self.hover = x.and_then(|x| self.under(x));
         Ok(was != self.hover)
@@ -321,6 +347,7 @@ impl Dock {
             return Ok(());
         }
         self.away = away;
+        self.glass.away(away);
         let dy = if away { self.screen_h - self.rest.y + 40.0 * self.k } else { 0.0 };
         go(&self.root, h!("Offset.Y"), None, dy, on, NOW)
     }
