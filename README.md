@@ -1,28 +1,108 @@
-# RustyMacOS
+<h1 align="center">RustyMacOS</h1>
 
-A shell for Windows 11 that looks and works like macOS. It takes the place of the taskbar while it
-runs, and gives the taskbar back when it ends.
+<p align="center">
+  A shell for Windows 11 that looks and works like macOS, written in Rust.<br>
+  It takes the place of the taskbar while it runs, and gives the taskbar back when it ends.
+</p>
+
+<p align="center">
+  <a href="https://github.com/ndhuy05/RustyMacOS/actions/workflows/ci.yml"><img src="https://github.com/ndhuy05/RustyMacOS/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+</p>
+
+<p align="center">
+  <a href="#what-you-get">What you get</a> ·
+  <a href="#keys">Keys</a> ·
+  <a href="#build-and-run">Build and run</a> ·
+  <a href="#if-something-goes-wrong">If something goes wrong</a> ·
+  <a href="#limits">Limits</a>
+</p>
+
+<p align="center">
+  <img src="docs/pictures/tour.webp" width="100%" alt="The pointer runs along the Dock, looks at a window preview, searches in Spotlight, then opens Launchpad, Mission Control and Control Center.">
+</p>
+
+## Liquid Glass
+
+The Dock, menus and panels bend what is really behind them, as it moves.
+
+<p align="center">
+  <img src="docs/pictures/glass.webp" width="100%" alt="Photos scroll behind the Dock, and its glass bends them while the icons grow under the pointer.">
+</p>
 
 ## What you get
 
-- **Menu bar** on every screen: the menu of the front app, tray icons, battery, Wi-Fi, clock.
-- **Dock** on every screen: magnification, bouncing icons, drag to reorder, pull out to remove,
-  right-click menus, optional auto-hide. A click on the app in front hides it.
-  Pointing at an open app shows live previews of its windows.
-- **Spotlight**: apps, files, settings pages, a calculator and web search.
-- **Launchpad**, **Mission Control** and an app switcher.
-- **Control Center**: Wi-Fi, Bluetooth, dark mode, brightness, volume and what is playing.
-- **Notification Center** with a calendar.
-- **Liquid Glass**: the Dock, menus and panels bend what is really behind them, as it moves.
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/pictures/dock-dark.webp">
+        <img src="docs/pictures/dock-light.webp" alt="The Dock with a live preview of a window above its icon">
+      </picture>
+      <p><b>Dock</b> on every screen. Icons grow under the pointer, and pointing at an open app shows
+      live previews of its windows. Drag icons to reorder them, or pull one out to remove it. A click
+      on the app in front hides it.</p>
+    </td>
+    <td width="50%" valign="top">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/pictures/spotlight-dark.webp">
+        <img src="docs/pictures/spotlight-light.webp" alt="Spotlight with results for the word photo">
+      </picture>
+      <p><b>Spotlight</b> finds apps, files and settings pages. It also calculates and searches the web.</p>
+    </td>
+  </tr>
+  <tr>
+    <td valign="top">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/pictures/apps-dark.webp">
+        <img src="docs/pictures/apps-light.webp" alt="Launchpad with rows of app icons">
+      </picture>
+      <p><b>Launchpad</b> shows every app you have, with a search field.</p>
+    </td>
+    <td valign="top">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/pictures/mission-control-dark.webp">
+        <img src="docs/pictures/mission-control-light.webp" alt="Mission Control with three windows side by side">
+      </picture>
+      <p><b>Mission Control</b> spreads out all open windows, so you can pick one.</p>
+    </td>
+  </tr>
+  <tr>
+    <td valign="top">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/pictures/control-center-dark.webp">
+        <img src="docs/pictures/control-center-light.webp" alt="Control Center with tiles for Wi-Fi, Bluetooth, brightness, volume and music">
+      </picture>
+      <p><b>Control Center</b> has Wi-Fi, Bluetooth, dark mode, brightness, volume and what is playing.</p>
+    </td>
+    <td valign="top">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="docs/pictures/notifications-dark.webp">
+        <img src="docs/pictures/notifications-light.webp" alt="Notification Center with a calendar and three notifications">
+      </picture>
+      <p><b>Notification Center</b> lists your notifications under a calendar.</p>
+    </td>
+  </tr>
+</table>
+
+There is also:
+
+- A **menu bar** on every screen: the menu of the front app, tray icons, battery, Wi-Fi, clock.
+- An **app switcher** on Alt+Tab.
+- **Right-click menus** on the Dock, icons that bounce while an app starts, and optional auto-hide.
+- **Light and dark**, following Windows.
 
 Menus and buttons use the names Windows uses, such as **Recycle Bin** and **Sign out**.
 
+<sub>The pictures show the shell with sample windows, files and notifications.</sub>
+
+## Keys
+
 | Key | What it does |
 |---|---|
-| Win | Spotlight |
-| Alt+Tab | Next app |
-| Alt+` | Next window of the same app |
-| Win+Tab | Mission Control |
+| <kbd>Win</kbd> | Spotlight |
+| <kbd>Alt</kbd>+<kbd>Tab</kbd> | Next app |
+| <kbd>Alt</kbd>+<kbd>`</kbd> | Next window of the same app |
+| <kbd>Win</kbd>+<kbd>Tab</kbd> | Mission Control |
 
 ## Build and run
 
