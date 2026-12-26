@@ -127,6 +127,9 @@ impl Shared {
             })?;
             f.SetParagraphAlignment(if wrap { DWRITE_PARAGRAPH_ALIGNMENT_NEAR } else { DWRITE_PARAGRAPH_ALIGNMENT_CENTER })?;
             f.SetWordWrapping(if wrap { DWRITE_WORD_WRAPPING_WRAP } else { DWRITE_WORD_WRAPPING_NO_WRAP })?;
+            if wrap {
+                f.SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, size * 1.28, size)?;
+            }
             if !icon {
                 let dots = self.dwrite.CreateEllipsisTrimmingSign(&f)?;
                 f.SetTrimming(&DWRITE_TRIMMING { granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER, ..Default::default() }, &dots)?;
@@ -236,8 +239,18 @@ impl<'a> Painter<'a> {
     pub fn sees(&self, a: Rect) -> bool {
         a.x < self.seen.right() && a.right() > self.seen.x && a.y < self.seen.bottom() && a.bottom() > self.seen.y
     }
-    fn brush(&self, col: Color) -> Option<ID2D1SolidColorBrush> {
-        unsafe { self.dc.CreateSolidColorBrush(&c(col), None).ok() }
+    fn brush(&self, col: Color) -> Option<ID2D1Brush> {
+        unsafe {
+            if col.r.max(col.g).max(col.b) <= 1.0 {
+                return self.dc.CreateSolidColorBrush(&c(col), None).ok()?.cast().ok();
+            }
+            // Solid ones cut off what is brighter than white, a picture of a single pixel does not.
+            let px = [col.b * col.a, col.g * col.a, col.r * col.a, col.a].map(|v| (v * 255.0).round() as u8);
+            let format = D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED };
+            let props = D2D1_BITMAP_PROPERTIES1 { pixelFormat: format, dpiX: 96.0, dpiY: 96.0, ..Default::default() };
+            let one = self.dc.CreateBitmap(D2D_SIZE_U { width: 1, height: 1 }, Some(px.as_ptr() as _), 4, &props).ok()?;
+            self.dc.CreateBitmapBrush(&one, None, None).ok()?.cast().ok()
+        }
     }
     fn gradient(&self, stops: &[(f32, Color)], a: (f32, f32), b: (f32, f32)) -> Option<ID2D1LinearGradientBrush> {
         unsafe {
@@ -450,7 +463,12 @@ impl<'a> Painter<'a> {
             let utf: Vec<u16> = s.encode_utf16().collect();
             let Ok(l) = sh.dwrite.CreateTextLayout(&utf, &f, a.w, a.h) else { return };
             let _ = l.SetTypography(&sh.tabular, DWRITE_TEXT_RANGE { startPosition: 0, length: utf.len() as u32 });
+            if t.color.r > 1.0 {
+                // Letters lose their soft edges in what is brighter than white, outlines do not.
+                self.dc.SetTextRenderingParams(sh.dwrite.CreateCustomRenderingParams(1.0, 0.0, 0.0, DWRITE_PIXEL_GEOMETRY_FLAT, DWRITE_RENDERING_MODE_OUTLINE).ok().as_ref());
+            }
             self.dc.DrawTextLayout(v2(a.x, a.y), &l, &b, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT | D2D1_DRAW_TEXT_OPTIONS_CLIP);
+            self.dc.SetTextRenderingParams(None);
         }
     }
     pub fn measure(&self, s: &str, size: f32, weight: u16) -> f32 {

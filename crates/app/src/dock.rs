@@ -1,6 +1,7 @@
 //! The Dock. Where icons rest is decided here; how they swell and part around the pointer is a
 //! formula the compositor works out on its own for every frame.
 use crate::ui::{Screen, Theme};
+use rusty_core::icon;
 use rusty_core::lens::Lens;
 use smooth_compose::glass::{fade, go, put, scale};
 use smooth_compose::play::hop;
@@ -19,13 +20,22 @@ pub const LINE: &str = "|";
 const GLIDE: Spring = Spring::new(18.0, 0.86);
 const SWELL: Spring = Spring::new(26.0, 1.0);
 const NOW: Duration = Duration::ZERO;
-// These three are measured on Apple's pictures of macOS 26.
+// These are measured on pictures of macOS 27.
 /// Between two icons, on top of the air each icon has around it.
-const GAP: f32 = 4.0;
-/// Above and below the icons.
-const PAD: f32 = 10.0;
+const GAP: f32 = 3.7;
+/// Above and below the icons, and beside the first and the last.
+const PAD: f32 = 9.75;
+const SIDE: f32 = 7.5;
+/// Between the Dock and the edge of the screen.
+const FLOOR: f32 = 5.2;
 /// Share of the Dock's height.
-const CORNER: f32 = 0.34;
+const CORNER: f32 = 0.31;
+/// How large the dot of a running app is, and how far its middle is above the end of the Dock.
+const DOT: (f32, f32) = (4.3, 5.8);
+/// What a Mac takes to slide the Dock in or out.
+const SLIDE: Spring = Spring::new(12.0, 1.0);
+/// One jump of an app that starts.
+pub const JUMP: Duration = Duration::from_millis(650);
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Item {
@@ -56,6 +66,8 @@ struct Icon {
 
 pub struct Dock {
     gfx: Rc<Gfx>,
+    /// Of the dots and the line.
+    ink: Color,
     k: f32,
     /// Side of an icon in pixels.
     size: f32,
@@ -77,6 +89,8 @@ pub struct Dock {
     pub hover: Option<usize>,
     inside: bool,
     pub away: bool,
+    /// The pointer has touched the edge of the screen, so it is about to come.
+    pub called: bool,
     dragged: Option<(usize, usize)>,
 }
 
@@ -108,14 +122,17 @@ impl Dock {
             let k = s.k.value(now);
             (lens.shown(s.l.value(now), s.p, k), lens.shown(s.r.value(now), s.p, k))
         });
-        glass.look(Look { blur: 0.6 * k, bezel: 20.0 * k, pull: 26.0 * k, tone: 0.5 });
+        if t.live {
+            glass.flat()?;
+        }
         let (w, h) = s.px();
         let pad = (PAD * k).round();
         let high = size + 2.0 * pad;
-        let rest = rect(w / 2.0, (floor * k - high - 5.0 * k).round(), 0.0, high);
+        let rest = rect(w / 2.0, (floor * k - high - FLOOR * k).round(), 0.0, high);
         glass.move_to(Shape { rect: rest, radius: (high * CORNER).round() }, None)?;
         let d = Dock {
             gfx: s.gfx.clone(),
+            ink: if t.dark { Color::WHITE } else { Color::BLACK },
             k,
             size,
             lens,
@@ -133,6 +150,7 @@ impl Dock {
             hover: None,
             inside: false,
             away: false,
+            called: false,
             dragged: None,
         };
         let ends = |e: String| -> Result<ExpressionAnimation> { d.formula(&e) };
@@ -150,9 +168,9 @@ impl Dock {
 
     /// Middles of the resting places of these items, and the two ends of the Dock.
     fn places<'a>(&self, ids: impl Iterator<Item = &'a str>) -> (Vec<f32>, f32, f32) {
-        let wide = |id: &str| if id == LINE { 15.0 * self.k } else { self.size + GAP * self.k };
+        let wide = |id: &str| if id == LINE { self.size / 2.0 } else { self.size + GAP * self.k };
         let widths: Vec<f32> = ids.map(wide).collect();
-        let pad = 7.0 * self.k;
+        let pad = SIDE * self.k;
         let all: f32 = widths.iter().sum();
         let mut x = self.middle - all / 2.0;
         let (l, r) = (x - pad, x + all + pad);
@@ -182,14 +200,15 @@ impl Dock {
         let own = outer.Properties()?;
         own.InsertScalar(h!("c"), rest)?;
         put(&own, h!("c"), rest)?;
-        let d = 4.0 * k;
+        let d = DOT.0 * k;
         if line {
-            layer.paint(1.0, n * 0.8, 1.0, |p| p.fill(p.area(), 0.0, Color::WHITE.alpha(0.35)))?;
-            layer.visual.SetOffset(at((n / 2.0).round(), n * 0.1))?;
+            let w = k.round();
+            layer.paint(w, n, 1.0, |p| p.fill(p.area(), 0.0, self.ink.alpha(0.42)))?;
+            layer.visual.SetOffset(at(((n - w) / 2.0).round(), 0.0))?;
         } else {
-            dot.paint(d, d, 1.0, |p| p.circle(d / 2.0, d / 2.0, d / 2.0, Color::WHITE.alpha(0.85)))?;
+            dot.paint(d, d, 1.0, |p| p.circle(d / 2.0, d / 2.0, d / 2.0, self.ink.alpha(0.85)))?;
         }
-        dot.visual.SetOffset(at(0.0, self.rest.bottom() - 7.0 * k))?;
+        dot.visual.SetOffset(at(0.0, self.rest.bottom() - DOT.1 * k - d / 2.0))?;
         dot.visual.SetOpacity(0.0)?;
         let icon = Icon { item: Item { running: false, ..item.clone() }, outer, inner, layer, dot, rest, painted: None };
         self.tie(&icon)?;
@@ -205,7 +224,7 @@ impl Dock {
         };
         let (place, size) = (self.lens.place_expr("i.c"), self.lens.size_expr("i.c"));
         run(&i.outer.cast()?, h!("Offset.X"), format!("{place} - {}", self.size / 2.0))?;
-        run(&i.dot.visual.cast()?, h!("Offset.X"), format!("{place} - {}", 2.0 * self.k))?;
+        run(&i.dot.visual.cast()?, h!("Offset.X"), format!("{place} - {}", DOT.0 / 2.0 * self.k))?;
         if i.item.id != LINE {
             run(&i.outer.cast()?, h!("Scale.X"), size.clone())?;
             run(&i.outer.cast()?, h!("Scale.Y"), size)?;
@@ -262,6 +281,11 @@ impl Dock {
         let mut s = self.stretch.lock().unwrap();
         s.l.go(Instant::now(), l, on);
         s.r.go(Instant::now(), r, on);
+        if on.is_none() {
+            // An animation alone does nothing on what was only just made.
+            self.props.InsertScalar(h!("l"), l)?;
+            self.props.InsertScalar(h!("r"), r)?;
+        }
         go(&self.props, h!("l"), None, l, on, NOW)?;
         go(&self.props, h!("r"), None, r, on, NOW)
     }
@@ -286,6 +310,10 @@ impl Dock {
     pub fn owns(&self, x: f32, y: f32) -> bool {
         let r = self.area();
         x >= r.x && x < r.right() && y >= r.y
+    }
+    /// Whether a pointer at this point, in pixels, asks for the hidden Dock.
+    pub fn calls(&self, x: f32, y: f32) -> bool {
+        self.away && x >= self.rest.x && x < self.rest.right() && y >= self.screen_h - 2.0
     }
     /// The place that takes clicks, down to the edge of the screen.
     pub fn area(&self) -> Rect {
@@ -317,14 +345,14 @@ impl Dock {
         self.hover = x.and_then(|x| self.under(x));
         Ok(was != self.hover)
     }
-    /// Where the icon stands out to, given in pixels: the middle and the upper edge.
+    /// Where the icon stands out to, given in pixels: the middle and the upper edge, without its air.
     pub fn tip(&self, i: usize, pointer: f32) -> (f32, f32) {
         let Some(icon) = self.icons.get(i) else { return (self.middle, self.rest.y) };
         let d = icon.rest - pointer;
         if !self.inside {
             return (icon.rest, self.rest.y);
         }
-        (pointer + self.lens.place(d), (self.foot - self.size * self.lens.size(d)).min(self.rest.y))
+        (pointer + self.lens.place(d), (self.foot - self.size * self.lens.size(d) * (1.0 + icon::TILE) / 2.0).min(self.rest.y))
     }
     /// How high the Dock gets, icons under the pointer included.
     pub fn reach(&self) -> f32 {
@@ -332,7 +360,7 @@ impl Dock {
     }
     pub fn bounce(&self, id: &str) {
         if let Some(i) = self.icons.iter().find(|i| i.item.id == id) {
-            let _ = i.inner.cast().and_then(|v| hop(&v, self.size * 0.55, Duration::from_millis(620)));
+            let _ = i.inner.cast().and_then(|v| hop(&v, self.size * 0.5, JUMP));
         }
     }
     /// A pressed icon goes a little darker, as on a Mac.
@@ -341,15 +369,18 @@ impl Dock {
             let _ = icon.layer.visual.SetOpacity(if Some(n) == i { 0.6 } else { 1.0 });
         }
     }
-    /// Slide out below the edge of the screen, or back.
-    pub fn hide(&mut self, away: bool, on: Option<Spring>) -> Result<()> {
+    /// Slide out below the edge of the screen, or back. `now` is for when nobody has seen it yet.
+    pub fn hide(&mut self, away: bool, now: bool) -> Result<()> {
         if self.away == away {
             return Ok(());
         }
         self.away = away;
         self.glass.away(away);
         let dy = if away { self.screen_h - self.rest.y + 40.0 * self.k } else { 0.0 };
-        go(&self.root, h!("Offset.Y"), None, dy, on, NOW)
+        if now {
+            return self.root.SetOffset(at(0.0, dy));
+        }
+        go(&self.root, h!("Offset.Y"), None, dy, Some(SLIDE), NOW)
     }
 
     /// Carry icon `i` with the pointer. The others make room among the first `free` places.

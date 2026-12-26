@@ -60,26 +60,19 @@ impl Carrier {
     }
 }
 
-/// Leave the ground and land again, `up` pixels high, squashed a little on both occasions.
-/// The centre point of the visual is where it stands.
+/// Leave the ground and land again, `up` pixels high, like a ball that is thrown.
 pub fn hop(v: &Visual, up: f32, time: Duration) -> Result<()> {
-    if time.is_zero() {
-        return Ok(());
-    }
     let c = v.Compositor()?;
-    let rise = c.CreateCubicBezierEasingFunction(Vector2 { X: 0.2, Y: 0.75 }, Vector2 { X: 0.45, Y: 1.0 })?;
-    let fall = c.CreateCubicBezierEasingFunction(Vector2 { X: 0.55, Y: 0.0 }, Vector2 { X: 0.8, Y: 0.25 })?;
-    let move_through = |name: &HSTRING, keys: &[(f32, f32, &CubicBezierEasingFunction)]| -> Result<()> {
-        let a = c.CreateScalarKeyFrameAnimation()?;
-        for (t, x, e) in keys {
-            a.InsertKeyFrameWithEasingFunction(*t, *x, *e)?;
-        }
-        a.SetDuration(span(time))?;
-        v.StartAnimation(name, &a)
-    };
-    move_through(h!("Offset.Y"), &[(0.08, 0.0, &fall), (0.36, -up, &rise), (0.64, 0.0, &fall), (0.80, -up * 0.16, &rise), (1.0, 0.0, &fall)])?;
-    move_through(h!("Scale.X"), &[(0.08, 1.08, &fall), (0.24, 0.95, &rise), (0.60, 0.98, &fall), (0.70, 1.10, &rise), (1.0, 1.0, &rise)])?;
-    move_through(h!("Scale.Y"), &[(0.08, 0.88, &fall), (0.24, 1.07, &rise), (0.60, 1.02, &fall), (0.70, 0.88, &rise), (1.0, 1.0, &rise)])
+    // Both halves of a parabola.
+    let third = |n: f32| n / 3.0;
+    let rise = c.CreateCubicBezierEasingFunction(Vector2 { X: third(1.0), Y: third(2.0) }, Vector2 { X: third(2.0), Y: 1.0 })?;
+    let fall = c.CreateCubicBezierEasingFunction(Vector2 { X: third(1.0), Y: 0.0 }, Vector2 { X: third(2.0), Y: third(1.0) })?;
+    let a = c.CreateScalarKeyFrameAnimation()?;
+    a.InsertKeyFrame(0.0, 0.0)?;
+    a.InsertKeyFrameWithEasingFunction(0.5, -up, &rise)?;
+    a.InsertKeyFrameWithEasingFunction(1.0, 0.0, &fall)?;
+    a.SetDuration(span(time))?;
+    v.StartAnimation(h!("Offset.Y"), &a)
 }
 /// Sink by about `down` pixels and come back up: what it stands for went away.
 pub fn dip(v: &Visual, down: f32, on: Option<Spring>) -> Result<()> {

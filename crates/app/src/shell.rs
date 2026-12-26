@@ -1,20 +1,18 @@
 //! The state of the shell and what changes it.
 use crate::act::{Act, Power, Setting, Which};
-use crate::dock::{Dock, Item, LINE};
-use crate::menus::Row;
+use crate::dock::{self, Dock, Item, LINE};
 use crate::pops::{Field, Hit, Kind, Pop};
 use crate::sys::status::{self, Battery, Net, Playing};
 use crate::sys::tray::{self, Extra};
 use crate::sys::util::{self, hwnd, reg_set_u32, PERSONAL};
 use crate::sys::wins::{self, Win};
 use crate::sys::{apps, install, keys, notes, taskbar};
-use crate::ui::{Panel, Screen, Spot, Theme, BAR, MEDIUM};
+use crate::ui::{Panel, Screen, Spot, Theme, BAR, REGULAR, SLACK};
 use crate::win::{self, Ev};
 use crate::{art, menus};
 use rusty_core::config::Config;
 use rusty_core::keys::{Do, Key};
 use smooth_compose::*;
-use smooth_motion::Spring;
 use smooth_shapes::{rect, Rect};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -44,6 +42,8 @@ pub const FRAME: usize = 7;
 const RESERVE: usize = 8;
 const PEEK: usize = 9;
 const LEVELS: usize = 10;
+const BLINK: usize = 11;
+const RISE: usize = 12;
 
 /// What has to be painted again.
 const P_BAR: u8 = 1;
@@ -101,8 +101,6 @@ enum Hold {
     /// An icon in the Dock, where it was pressed, and whether it has moved.
     Icon(usize, (f32, f32), bool),
     Extra(usize, bool),
-    /// The pages of Launchpad, where they were pressed, and whether they have moved.
-    Pages(f32, bool),
 }
 
 pub struct Shell {
@@ -160,8 +158,6 @@ pub struct Shell {
     /// The latest value of a slider, for the thread that sets it.
     wanted: Arc<Mutex<[Option<f32>; 2]>>,
 }
-
-const SETTLE: Spring = Spring::new(22.0, 1.0);
 
 impl Shell {
     pub fn new(trial: bool, main: isize) -> Result<Shell> {
@@ -334,7 +330,7 @@ impl Shell {
             let floor = if self.trial { (s.mon.work.bottom - s.mon.r.top) as f32 / s.k } else { s.h };
             let mut d = Dock::new(s, &self.th, self.cfg.dock_size, self.cfg.magnify, floor)?;
             if self.cfg.autohide {
-                d.hide(true, None)?;
+                d.hide(true, true)?;
             }
             self.docks.push(d);
         }
@@ -580,15 +576,17 @@ impl Shell {
             _ => self.app_name(id),
         };
         let (cx, top) = d.tip(i, x * s.k);
-        let w = self.gfx.shared.measure(&name, 13.0, MEDIUM, None).0.ceil() + 24.0;
-        let r = rect(cx / s.k - w / 2.0, top / s.k - 38.0, w, 26.0);
-        if self.label.as_ref().is_none_or(|l| l.0 != on) {
-            self.label = Panel::new(s, &self.th.pal, r, 13.0).ok().map(|l| (on, l));
+        // Measured on macOS 27: the tip below it ends 7.5 above the Dock.
+        let w = self.gfx.shared.measure(&name, 12.5, REGULAR, None).0.ceil() + 27.0;
+        let r = rect(cx / s.k - w / 2.0, top / s.k - 40.0, w, 26.3);
+        // It may have come before there was a picture of what is behind it.
+        if self.label.as_ref().is_none_or(|l| l.0 != on || l.1.glass.is_apart() != s.filmed()) {
+            self.label = Panel::new(s, &self.th, r, 13.15, Make::Label).ok().map(|l| (on, l));
         }
         if let Some((_, l)) = &mut self.label {
             let _ = l.place(r, None);
             if changed || !l.glass.visible() {
-                let _ = l.paint(&self.th, None, |ui| ui.text(&name, ui.area(), 13.0, MEDIUM, ui.t.text, Align::Center));
+                let _ = l.paint(&self.th, None, |ui| ui.text(&name, ui.area(), 12.5, REGULAR, ui.t.text, Align::Center));
                 let _ = l.glass.show();
             }
         }
@@ -645,11 +643,6 @@ impl Shell {
                     }
                     Hold::Slide(..) => {
                         self.hold = Hold::Nothing;
-                        self.todo |= P_CUT;
-                    }
-                    Hold::Pages(_, true) => {
-                        self.hold = Hold::Nothing;
-                        self.swiped(0.0);
                         self.todo |= P_CUT;
                     }
                     _ => {}
@@ -734,7 +727,19 @@ impl Shell {
                     self.hopping.iter().for_each(|h| d.bounce(&h.0));
                 }
                 if !self.hopping.is_empty() {
-                    win::timer(self.main, HOP, 700);
+                    win::timer(self.main, HOP, dock::JUMP.as_millis() as u32);
+                }
+            }
+            BLINK => {
+                let Some(Kind::Menu { rows, pick, taken: Some(n), .. }) = self.pop.as_mut().map(|p| &mut p.kind) else { return };
+                if pick.is_none() {
+                    *pick = Some(*n);
+                    self.todo |= P_POP;
+                    win::timer(self.main, BLINK, 45);
+                } else {
+                    let a = rows[*n].act.clone();
+                    self.close(true);
+                    self.act(a);
                 }
             }
             SCREENS => {
@@ -756,6 +761,18 @@ impl Shell {
                 self.ask_volume();
             }
             PEEK => self.look_closer(),
+            RISE => {
+                let at = self.mouse.map(|(i, x, y)| (i, x * self.screens[i].k, y * self.screens[i].k));
+                for (i, d) in self.docks.iter_mut().enumerate() {
+                    if std::mem::take(&mut d.called) && at.is_some_and(|a| a.0 == i && d.calls(a.1, a.2)) {
+                        let _ = d.hide(false, false);
+                        self.todo |= P_CUT;
+                    }
+                }
+                if let Some((i, x, y)) = at {
+                    self.over_dock(i, x, y);
+                }
+            }
             ICONS => {
                 self.icons_due = false;
                 self.todo |= P_DOCK | P_POP | P_PEEK;
@@ -772,6 +789,12 @@ impl Shell {
         match m {
             Msg::Do(d) => self.hotkey(d),
             Msg::Behind(on, p) => {
+                if p.is_none() {
+                    // Without it there is nothing behind what is open.
+                    self.close(false);
+                    self.close_peek();
+                    self.label = None;
+                }
                 if let Some(s) = self.screens.iter_mut().find(|s| s.mon.id == on) {
                     let _ = s.bend(p);
                 }
@@ -784,7 +807,7 @@ impl Shell {
                 if let Some(e) = a.iter_mut().find(|a| a.id.eq_ignore_ascii_case(apps::EXPLORER)) {
                     e.id = FINDER.into();
                 }
-                self.apps = a;
+                let first = std::mem::replace(&mut self.apps, a).is_empty() && !self.apps.is_empty();
                 if !self.cfg.imported {
                     self.cfg.imported = true;
                     self.cfg.pins.extend(pins.into_iter().filter(|p| !p.eq_ignore_ascii_case(apps::EXPLORER)));
@@ -794,11 +817,21 @@ impl Shell {
                 }
                 // Now that names are known.
                 self.look();
+                // It was opened before there was anything to show.
+                if let Some(Kind::Launchpad(l)) = self.pop.as_mut().map(|p| &mut p.kind).filter(|_| first) {
+                    let typed = std::mem::take(&mut l.field);
+                    self.close(false);
+                    self.open(Act::Launchpad);
+                    if let Some(f) = self.field() {
+                        *f = typed;
+                    }
+                    self.search();
+                }
             }
             Msg::Icon(id, px) => {
                 let n = apps::SIZE as u32;
                 self.icons.borrow_mut().insert(id, px.map(|px| Bitmap::new(n, n, px)));
-                // Launchpad asks for all of them at once, and a page is a lot to paint.
+                // Launchpad asks for all of them at once, and that is a lot to paint.
                 let many = matches!(self.pop.as_ref().map(|p| &p.kind), Some(Kind::Launchpad(_)));
                 if !self.icons_due {
                     self.icons_due = true;
@@ -878,21 +911,6 @@ impl Shell {
                 self.slide(p, &spot);
                 return;
             }
-            Hold::Pages(from, moving) => {
-                let (from, moving) = (*from, *moving);
-                if moving || (x - from).abs() > 6.0 {
-                    if !moving && !win::pressed() {
-                        // It was let go where we could not see it.
-                        self.hold = Hold::Nothing;
-                        win::capture(None);
-                        self.todo |= P_CUT;
-                        return;
-                    }
-                    self.hold = Hold::Pages(from, true);
-                    self.swipe(x - from);
-                }
-                return;
-            }
             Hold::Icon(n, from, moving) => {
                 let (n, from, moving) = (*n, *from, *moving);
                 if moving || (x - from.0).hypot(y - from.1) > 6.0 {
@@ -926,7 +944,7 @@ impl Shell {
             let on = p.on == i;
             let spot = p.panels.first().filter(|_| on).and_then(|q| q.at(x, y).map(|s| s.act.clone()));
             match (&mut p.kind, spot) {
-                (Kind::Menu { rows, pick, .. }, spot) => {
+                (Kind::Menu { rows, pick, taken: None, .. }, spot) => {
                     let new = match spot {
                         Some(Act::Pick(n)) if rows[n].live => Some(n),
                         _ => None,
@@ -949,7 +967,7 @@ impl Shell {
             self.todo |= P_POP | P_PEEK;
         }
         // With one menu open, the others open under the pointer.
-        if !rests && matches!(self.pop.as_ref().map(|p| &p.kind), Some(Kind::Menu { bar: true, .. })) && y < BAR {
+        if !rests && matches!(self.pop.as_ref().map(|p| &p.kind), Some(Kind::Menu { bar: true, taken: None, .. })) && y < BAR {
             if let Some(Spot { act: Act::Menu(w), r, .. }) = self.screens[i].bar_spots.iter().find(|s| s.r.contains(x, y)).cloned() {
                 if !matches!(self.pop.as_ref().map(|p| &p.kind), Some(Kind::Menu { which, .. }) if *which == w) {
                     self.open_menu(w, i, r);
@@ -968,11 +986,11 @@ impl Shell {
     fn over_dock(&mut self, i: usize, px: f32, py: f32) {
         let menu = self.pop.as_ref().is_some_and(|p| !matches!(p.kind, Kind::Launchpad(_)));
         let Some(d) = self.docks.get_mut(i) else { return };
-        if d.away {
-            let _ = d.hide(false, Some(SETTLE));
-            self.todo |= P_CUT;
+        if d.calls(px, py) && !std::mem::replace(&mut d.called, true) {
+            // As long as a Mac waits.
+            win::timer(self.main, RISE, 200);
         }
-        let inside = d.owns(px, py) && !menu;
+        let inside = !d.away && d.owns(px, py) && !menu;
         let had = d.hover.is_some() || inside;
         let was = d.area();
         let changed = d.pointer(inside.then_some(px)).unwrap_or(false);
@@ -1001,7 +1019,7 @@ impl Shell {
         if let Some(d) = self.docks.get_mut(i) {
             let _ = d.pointer(None);
             if self.cfg.autohide && self.pop.is_none() {
-                let _ = d.hide(true, Some(SETTLE));
+                let _ = d.hide(true, false);
             }
         }
         if self.peek.as_ref().is_some_and(|p| p.on == i) {
@@ -1023,13 +1041,17 @@ impl Shell {
     }
     fn down(&mut self, right: bool) {
         let Some((i, x, y)) = self.mouse else { return };
+        // What was chosen in a menu still blinks, and is done first.
+        if matches!(self.pop.as_ref().map(|p| &p.kind), Some(Kind::Menu { taken: Some(_), .. })) {
+            return;
+        }
         if self.peek.as_ref().is_some_and(|p| p.on == i && p.panels[0].r.contains(x, y)) {
             return;
         }
         win::timer(self.main, PEEK, 0);
         self.close_peek();
         if let Some(p) = self.pop.as_ref() {
-            let hit = p.panels.iter().enumerate().rev().find(|(_, q)| p.on == i && q.r.contains(x, y)).map(|(n, q)| (n, q.at(x, y).cloned()));
+            let hit = p.panels.iter().enumerate().rev().find(|(_, q)| p.on == i && q.holds(x, y)).map(|(n, q)| (n, q.at(x, y).cloned()));
             if let Some((n, spot)) = hit {
                 if let Some(s) = spot.filter(|s| s.slide) {
                     self.slide(n, &s);
@@ -1044,7 +1066,7 @@ impl Shell {
         }
         let k = self.screens[i].k;
         let on_dock = self.docks.get(i).is_some_and(|d| !d.away && d.owns(x * k, y * k));
-        let big = self.pop.as_ref().is_some_and(|p| matches!(p.kind, Kind::Launchpad(_) | Kind::Overview(_)));
+        let big = self.pop.as_ref().is_some_and(|p| matches!(p.kind, Kind::Overview(_)));
         if y < BAR && !big {
             let spot = self.screens[i].bar_spots.iter().find(|s| s.r.contains(x, y)).cloned();
             if let Some(Spot { act: Act::Extra(n), .. }) = spot {
@@ -1064,16 +1086,13 @@ impl Shell {
             return;
         }
         if big && !on_dock {
-            // These decide when the button is let go.
-            if !right && self.pop.as_ref().is_some_and(|p| p.on == i && matches!(p.kind, Kind::Launchpad(_))) {
-                self.hold = Hold::Pages(x, false);
-                win::capture(Some(self.screens[i].input));
-            }
+            // It decides when the button is let go.
             return;
         }
         let had = self.pop.is_some();
         // A second click on Apps closes them again.
-        let again = big && !right && on_dock && self.docks[i].hover.is_some_and(|n| self.docks[i].id(n) == LAUNCHPAD);
+        let apps = matches!(self.pop.as_ref().map(|p| &p.kind), Some(Kind::Launchpad(_)));
+        let again = apps && !right && on_dock && self.docks[i].hover.is_some_and(|n| self.docks[i].id(n) == LAUNCHPAD);
         self.close(again);
         if !on_dock || again {
             return;
@@ -1094,20 +1113,10 @@ impl Shell {
     }
     fn up(&mut self, right: bool) {
         let Some((i, x, y)) = self.mouse else { return };
-        if right && matches!(self.hold, Hold::Pages(..)) {
-            // The other button still holds the pages.
-            return;
-        }
         let hold = std::mem::replace(&mut self.hold, Hold::Nothing);
         self.todo |= P_CUT;
         match hold {
             Hold::Slide(..) => return win::capture(None),
-            Hold::Pages(from, moved) => {
-                win::capture(None);
-                if moved {
-                    return self.swiped(x - from);
-                }
-            }
             Hold::Extra(n, right) => {
                 if let Some((e, _)) = self.extras.get(n) {
                     let m = &self.screens[i];
@@ -1148,12 +1157,6 @@ impl Shell {
         match (spot, &p.kind) {
             (Some(Some(a)), _) => self.act(a),
             (Some(None), _) => {}
-            (None, Kind::Launchpad(l)) => match (l.at(&self.screens[p.on], x, y), l.dot(&self.screens[p.on], x, y)) {
-                _ if p.on != i => self.close(true),
-                (Some(id), _) => self.act(Act::Launch(id)),
-                (None, Some(n)) => self.turn(n),
-                _ => self.close(true),
-            },
             (None, Kind::Overview(o)) => match o.at(x, y).filter(|_| p.on == i) {
                 Some(h) => self.leave_overview(Some(h)),
                 None => self.leave_overview(None),
@@ -1162,16 +1165,11 @@ impl Shell {
         }
     }
     fn wheel(&mut self, d: f32) {
-        if let Some(Kind::Launchpad(l)) = self.pop.as_ref().map(|p| &p.kind) {
-            let to = if d < 0.0 { l.page + 1 } else { l.page.saturating_sub(1) };
-            self.act(Act::Page(to));
-        }
+        self.scroll(-d * 90.0);
     }
     fn slide(&mut self, panel: usize, s: &Spot) {
         let (Some(p), Some((_, x, _))) = (self.pop.as_ref().and_then(|p| p.panels.get(panel)), self.mouse) else { return };
-        // The knob is as wide as the slider is high.
-        let knob = s.r.h - 16.0;
-        let v = (x - p.r.x - s.r.x - 6.0 - knob / 2.0) / (s.r.w - 12.0 - knob).max(1.0);
+        let v = (x - p.r.x - s.r.x - SLACK) / (s.r.w - 2.0 * SLACK).max(1.0);
         self.set_level(s.act == Act::Volume, v);
     }
     fn ask_volume(&self) {
@@ -1234,7 +1232,7 @@ impl Shell {
                 let what = *what;
                 self.act(Act::Power(what));
             }
-            (Kind::Menu { rows, pick, .. }, Key::Up | Key::Down) => {
+            (Kind::Menu { rows, pick, taken: None, .. }, Key::Up | Key::Down) => {
                 let n = rows.len();
                 let step = if k == Key::Down { 1 } else { n - 1 };
                 let mut at = pick.unwrap_or(if k == Key::Down { n - 1 } else { 0 });
@@ -1247,12 +1245,11 @@ impl Shell {
                 *pick = Some(at).filter(|a| rows[*a].live);
                 self.todo |= P_POP;
             }
-            (Kind::Menu { rows, pick: Some(n), .. }, Key::Enter) => {
-                let a = rows[*n].act.clone();
-                self.close(false);
-                self.act(a);
+            (Kind::Menu { pick: Some(n), .. }, Key::Enter) => {
+                let n = *n;
+                self.act(Act::Pick(n));
             }
-            (Kind::Menu { which, bar: true, .. }, Key::Left | Key::Right) => {
+            (Kind::Menu { which, bar: true, taken: None, .. }, Key::Left | Key::Right) => {
                 let titles: Vec<Which> = std::iter::once(Which::Logo).chain(menus::titles(&self.front_app.0, &self.front_app.1).into_iter().map(|t| t.0)).collect();
                 let (n, on) = (titles.len(), p.on);
                 let at = titles.iter().position(|t| t == which).unwrap_or(0);
@@ -1269,12 +1266,6 @@ impl Shell {
 
     // ---- Doing things
 
-    pub fn row(&self, n: usize) -> Option<&Row> {
-        match self.pop.as_ref().map(|p| &p.kind) {
-            Some(Kind::Menu { rows, .. }) => rows.get(n),
-            _ => None,
-        }
-    }
     fn bounce(&mut self, id: &str) {
         if self.windows_of(id).is_empty() && !self.hopping.iter().any(|h| h.0 == id) {
             self.hopping.push((id.into(), Instant::now() + Duration::from_secs(9)));
@@ -1306,18 +1297,17 @@ impl Shell {
     pub fn act(&mut self, a: Act) {
         match a {
             Act::Nothing => {}
-            Act::Pick(n) => {
-                if let Some(r) = self.row(n) {
-                    if r.live && !r.is_line() {
-                        let a = r.act.clone();
-                        self.close(true);
-                        self.act(a);
+            Act::Pick(n) => match self.pop.as_mut().map(|p| &mut p.kind) {
+                Some(Kind::Menu { rows, pick, taken, .. }) => {
+                    // The line blinks before it does its thing.
+                    if taken.is_none() && rows.get(n).is_some_and(|r| r.live && !r.is_line()) {
+                        (*pick, *taken) = (None, Some(n));
+                        self.todo |= P_POP;
+                        win::timer(self.main, BLINK, 70);
                     }
-                } else {
-                    self.pick(n);
                 }
-            }
-            Act::Page(n) => self.turn(n),
+                _ => self.pick(n),
+            },
             Act::Cancel => self.close(true),
             Act::Menu(_) | Act::Extra(_) => {}
             Act::Spotlight | Act::Launchpad | Act::Control | Act::Notes | Act::Overview | Act::About | Act::Ask(_) => {
@@ -1487,8 +1477,9 @@ impl Shell {
     pub fn close(&mut self, back: bool) {
         let Some(p) = self.pop.take() else { return };
         keys::MENU.store(false, Relaxed);
+        let time = p.kind.farewell();
         for q in &p.panels {
-            let _ = q.glass.pop_out(Duration::from_millis(110));
+            let _ = q.glass.pop_out(time);
         }
         p.kind.fade_out();
         let _ = self.screens[p.on].covered(false);
@@ -1496,13 +1487,13 @@ impl Shell {
         if back && p.typed && self.front != 0 {
             wins::focus(self.front);
         }
-        self.leaving.push((p, Instant::now() + Duration::from_millis(260)));
-        win::timer(self.main, SWEEP, 280);
+        self.leaving.push((p, Instant::now() + time + Duration::from_millis(40)));
+        win::timer(self.main, SWEEP, time.as_millis() as u32 + 60);
         self.todo |= P_BAR | P_CUT;
         if self.cfg.autohide {
             let on = self.mouse.map(|m| m.0);
             for (_, d) in self.docks.iter_mut().enumerate().filter(|d| Some(d.0) != on) {
-                let _ = d.hide(true, Some(SETTLE));
+                let _ = d.hide(true, false);
             }
         }
     }

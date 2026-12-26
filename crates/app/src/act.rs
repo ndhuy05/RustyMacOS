@@ -81,7 +81,6 @@ pub enum Act {
     Media(Media),
     /// A line of the results.
     Pick(usize),
-    Page(usize),
     Dismiss(Option<u32>),
     Cancel,
     Quit,

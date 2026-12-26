@@ -12,10 +12,14 @@ pub struct Row {
     pub act: Act,
     pub live: bool,
     pub check: bool,
+    pub icon: Option<char>,
 }
 impl Row {
     fn new(label: impl Into<String>, key: &'static str, act: Act) -> Row {
-        Row { label: label.into(), key, act, live: true, check: false }
+        Row { label: label.into(), key, act, live: true, check: false, icon: None }
+    }
+    fn icon(self, g: char) -> Row {
+        Row { icon: Some(g), ..self }
     }
     fn line() -> Row {
         Row { live: false, ..Row::new("", "", Act::Nothing) }
@@ -76,10 +80,10 @@ impl Shell {
         let page = |p: &str| Act::Open(format!("ms-settings:{p}"));
         match which {
             Which::Logo => vec![
-                r("About this PC", "", Act::About),
+                r("About this PC", "", Act::About).icon('\u{E7F8}'),
                 Row::line(),
-                r("Settings", "", page("")),
-                r("Microsoft Store", "", Act::Open("ms-windows-store:".into())),
+                r("Settings", "", page("")).icon('\u{E713}'),
+                r("Microsoft Store", "", Act::Open("ms-windows-store:".into())).icon('\u{E719}'),
                 Row::line(),
                 r("Magnify Dock icons", "", Act::Set(Setting::Magnify)).check(self.cfg.magnify),
                 r("Automatically hide the Dock", "", Act::Set(Setting::Autohide)).check(self.cfg.autohide),
@@ -216,7 +220,7 @@ impl Shell {
         match id {
             crate::shell::LAUNCHPAD => return vec![r("Open", "", Act::Launchpad)],
             crate::shell::DOWNLOADS => return vec![r("Open", "", Act::Dock(id.into()))],
-            crate::shell::TRASH => return vec![r("Open", "", Act::Dock(id.into())), Row::line(), r("Empty Recycle Bin", "", Act::EmptyTrash).when(self.trash_full)],
+            crate::shell::TRASH => return vec![r("Open", "", Act::Dock(id.into())), Row::line(), r("Empty Recycle Bin", "", Act::EmptyTrash).when(self.trash_full).icon('\u{E74D}')],
             _ => {}
         }
         let own: Vec<_> = self.wins.iter().filter(|w| self.app_of(w).0 == id).collect();
