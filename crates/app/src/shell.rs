@@ -1438,11 +1438,9 @@ impl Shell {
                 t.send(Msg::Playing(status::playing()));
             }),
             Act::Dismiss(id) => {
-                match id {
-                    Some(id) => self.notes.retain(|n| n.id != id),
-                    None => self.notes.clear(),
-                }
-                self.job(move |_| notes::dismiss(id));
+                let (gone, kept): (Vec<_>, _) = std::mem::take(&mut self.notes).into_iter().partition(|n| id.is_none_or(|id| n.id == id));
+                self.notes = kept;
+                self.job(move |_| notes::dismiss(&gone));
                 self.fit_notes();
             }
             Act::Quit => unsafe {
