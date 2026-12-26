@@ -3,7 +3,7 @@
 <p align="center">
   A shell for Windows 11 that looks and works like macOS, written in Rust.<br>
   It takes the place of the taskbar while it runs, and gives the taskbar back when it ends.<br>
-  <b>One 2 MB file. About 55 MB of memory.</b>
+  <b>One 2 MB file. About 66 MB of memory.</b>
 </p>
 
 <p align="center">
@@ -20,12 +20,13 @@
 </p>
 
 <p align="center">
-  <img src="docs/pictures/tour.webp" width="100%" alt="The pointer runs along the Dock, looks at a window preview, searches in Spotlight, then opens Launchpad, Mission Control and Control Center.">
+  <img src="docs/pictures/tour.webp" width="100%" alt="The pointer runs along the Dock, looks at a window preview, searches in Spotlight, then opens Apps, Mission Control and Control Center.">
 </p>
 
 ## Liquid Glass
 
-The Dock, menus and panels bend what is really behind them, as it moves.
+The Dock, menus and panels bend what is really behind them, as it moves. The glass stays clear: you can
+still make out what is behind it, and its colours never get stronger.
 
 <p align="center">
   <img src="docs/pictures/glass.webp" width="100%" alt="Photos scroll behind the Dock, and its glass bends them while the icons grow under the pointer.">
@@ -39,8 +40,8 @@ browser engine inside.
 <table align="center">
   <tr>
     <td align="center" valign="top" width="33%"><h3>2 MB</h3>the whole program, in one file</td>
-    <td align="center" valign="top" width="33%"><h3>55 MB</h3>of memory at rest, on two screens with Liquid Glass on</td>
-    <td align="center" valign="top" width="33%"><h3>80 MB</h3>of memory with the icons of 127 apps loaded</td>
+    <td align="center" valign="top" width="33%"><h3>66 MB</h3>of memory at rest, on one screen with Liquid Glass on</td>
+    <td align="center" valign="top" width="33%"><h3>125 MB</h3>of memory with the icons of some 130 apps loaded</td>
   </tr>
 </table>
 
@@ -72,9 +73,9 @@ of graphics memory and 4 to 7% of one processor core.</sub>
     <td valign="top">
       <picture>
         <source media="(prefers-color-scheme: dark)" srcset="docs/pictures/apps-dark.webp">
-        <img src="docs/pictures/apps-light.webp" alt="Launchpad with rows of app icons">
+        <img src="docs/pictures/apps-light.webp" alt="Apps, a glass panel with rows of icons under a search field">
       </picture>
-      <p><b>Launchpad</b> shows every app you have, with a search field.</p>
+      <p><b>Apps</b> shows every app you have in one panel. Scroll through them, or type to search.</p>
     </td>
     <td valign="top">
       <picture>
@@ -88,16 +89,17 @@ of graphics memory and 4 to 7% of one processor core.</sub>
     <td valign="top">
       <picture>
         <source media="(prefers-color-scheme: dark)" srcset="docs/pictures/control-center-dark.webp">
-        <img src="docs/pictures/control-center-light.webp" alt="Control Center with tiles for Wi-Fi, Bluetooth, brightness, volume and music">
+        <img src="docs/pictures/control-center-light.webp" alt="Control Center made of glass tiles: Wi-Fi, Bluetooth, the music that plays, round buttons and two sliders">
       </picture>
-      <p><b>Control Center</b> has Wi-Fi, Bluetooth, dark mode, brightness, volume and what is playing.</p>
+      <p><b>Control Center</b> has Wi-Fi, Bluetooth, dark mode, brightness, volume and what is playing.
+      It also hides the Dock and leads to Mission Control, nearby sharing, casting and Focus.</p>
     </td>
     <td valign="top">
       <picture>
         <source media="(prefers-color-scheme: dark)" srcset="docs/pictures/notifications-dark.webp">
-        <img src="docs/pictures/notifications-light.webp" alt="Notification Center with a calendar and three notifications">
+        <img src="docs/pictures/notifications-light.webp" alt="Notification Center with three notifications above the date and a calendar">
       </picture>
-      <p><b>Notification Center</b> lists your notifications under a calendar.</p>
+      <p><b>Notification Center</b> lists your notifications above the date and a calendar.</p>
     </td>
   </tr>
 </table>
@@ -162,7 +164,7 @@ within a few seconds. If both are killed, run `rustymacos.exe --restore`.
   so Win and Alt+Tab do what they always did. Nothing scrolls next to an open Control Center then.
 - On a touch screen, a tap outside Control Center may not close it.
 - Liquid Glass films the screen without our own windows. Everything the shell draws, from the menu bar
-  to Launchpad, is therefore missing from shared screens and recordings. Win+Shift+S and Print Screen
+  to Apps, is therefore missing from shared screens and recordings. Win+Shift+S and Print Screen
   do get it, because the glass then stands still for three seconds. That needs the keyboard, so it does
   not work while a program that runs as administrator is in front. Other screenshot tools do not get it.
 - It also keeps the graphics card busy, even when transparency effects are off in Windows. Set
