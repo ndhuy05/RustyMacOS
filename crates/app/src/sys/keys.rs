@@ -45,6 +45,8 @@ unsafe extern "system" fn each(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
             VK_RIGHT => Key::Right,
             VK_UP => Key::Up,
             VK_DOWN => Key::Down,
+            VK_S => Key::S,
+            VK_SNAPSHOT => Key::Print,
             _ => Key::Other,
         };
         let out = STATE.with_borrow_mut(|s| {

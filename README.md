@@ -64,7 +64,9 @@ within a few seconds. If both are killed, run `rustymacos.exe --restore`.
   so Win and Alt+Tab do what they always did. Nothing scrolls next to an open Control Center then.
 - On a touch screen, a tap outside Control Center may not close it.
 - Liquid Glass films the screen without our own windows. Everything the shell draws, from the menu bar
-  to Launchpad, is therefore missing from screenshots and shared screens.
+  to Launchpad, is therefore missing from shared screens and recordings. Win+Shift+S and Print Screen
+  do get it, because the glass then stands still for three seconds. That needs the keyboard, so it does
+  not work while a program that runs as administrator is in front. Other screenshot tools do not get it.
 - It also keeps the graphics card busy, even when transparency effects are off in Windows. Set
   `live_glass = false` in `config.toml` and restart to have glass that only blurs, without either cost.
 - Pop-up notifications still come from Windows. Notification Center only lists them.
