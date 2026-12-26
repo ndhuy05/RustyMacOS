@@ -5,12 +5,14 @@ use super::taskbar::{bars, HOST};
 use super::util::{hwnd, icon_pixels, spawn};
 use super::wins::pid;
 use rusty_core::tray::{apply, Change, Icon};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::sync::atomic::Ordering::SeqCst;
+use std::time::{Duration, Instant};
 use windows::core::*;
 use windows::Win32::Foundation::*;
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 /// Pixels of an icon along each side.
@@ -117,8 +119,15 @@ fn take(bytes: &[u8]) -> bool {
 
 /// Tell the program that its icon was clicked, the way Explorer does.
 pub fn click(i: &Icon, right: bool, x: i32, y: i32) {
+    thread_local!(static LAST: Cell<Option<(u32, u32, Instant)>> = const { Cell::new(None) });
     let h = i.window as i32 as isize;
     unsafe {
+        let soon = Duration::from_millis(GetDoubleClickTime() as u64);
+        let twice = LAST.take().is_some_and(|l| !right && (l.0, l.1) == (i.window, i.id) && l.2.elapsed() < soon);
+        if !right && !twice {
+            LAST.set(Some((i.window, i.id, Instant::now())));
+        }
+        let down = if twice { WM_LBUTTONDBLCLK } else { WM_LBUTTONDOWN };
         // It is about to open a menu or a window of its own.
         let _ = AllowSetForegroundWindow(pid(h));
         let send = |event: u32| {
@@ -127,8 +136,8 @@ pub fn click(i: &Icon, right: bool, x: i32, y: i32) {
         };
         const SELECT: u32 = WM_USER;
         let events: &[u32] = match (right, i.version >= 3) {
-            (false, false) => &[WM_LBUTTONDOWN, WM_LBUTTONUP],
-            (false, true) => &[WM_LBUTTONDOWN, WM_LBUTTONUP, SELECT],
+            (false, false) => &[down, WM_LBUTTONUP],
+            (false, true) => &[down, WM_LBUTTONUP, SELECT],
             (true, false) => &[WM_RBUTTONDOWN, WM_RBUTTONUP],
             (true, true) => &[WM_RBUTTONDOWN, WM_RBUTTONUP, WM_CONTEXTMENU],
         };
