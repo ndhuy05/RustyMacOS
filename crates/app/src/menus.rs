@@ -264,12 +264,13 @@ fn short(s: &str) -> String {
 }
 
 /// Pages of the Windows settings, for Spotlight.
-pub const PAGES: [(&str, &str); 24] = [
+pub const PAGES: [(&str, &str); 25] = [
     ("Settings", ""),
     ("Display settings", "display"),
     ("Sound settings", "sound"),
     ("Notification settings", "notifications"),
-    ("Do not disturb", "quiethours"),
+    ("Do not disturb", "notifications"),
+    ("Focus", "quiethours"),
     ("Power & battery", "powersleep"),
     ("Storage settings", "storagesense"),
     ("Bluetooth & devices", "bluetooth"),
