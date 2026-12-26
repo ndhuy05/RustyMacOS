@@ -1121,13 +1121,9 @@ impl Shell {
         }
     }
     fn wheel(&mut self, d: f32) {
-        match self.pop.as_ref().map(|p| &p.kind) {
-            Some(Kind::Launchpad(l)) => {
-                let to = if d < 0.0 { l.page + 1 } else { l.page.saturating_sub(1) };
-                self.act(Act::Page(to));
-            }
-            Some(Kind::Control) => self.set_level(true, self.volume.unwrap_or(0.0) + d * 0.04),
-            _ => {}
+        if let Some(Kind::Launchpad(l)) = self.pop.as_ref().map(|p| &p.kind) {
+            let to = if d < 0.0 { l.page + 1 } else { l.page.saturating_sub(1) };
+            self.act(Act::Page(to));
         }
     }
     fn slide(&mut self, panel: usize, s: &Spot) {
