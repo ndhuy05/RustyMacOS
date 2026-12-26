@@ -10,7 +10,7 @@ mod sys;
 mod ui;
 mod win;
 
-use sys::{guard, install, notes, taskbar, util};
+use sys::{guard, icons, install, notes, taskbar, util};
 use windows::core::*;
 use windows::Win32::System::WinRT::*;
 use windows::Win32::UI::HiDpi::*;
@@ -46,6 +46,7 @@ fn main() {
         }
         "--uninstall" => install::uninstall(),
         notes::FLAG => notes::print(),
+        icons::FLAG => icons::print(),
         _ => say(HELP),
     }
 }
