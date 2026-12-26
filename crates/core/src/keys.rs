@@ -14,6 +14,8 @@ pub enum Key {
     Right,
     Up,
     Down,
+    S,
+    Print,
     Other,
 }
 
@@ -28,6 +30,8 @@ pub enum Do {
     Commit,
     Cancel,
     Overview,
+    /// Windows is about to take a picture of the screen.
+    Snap,
     /// A key for the open menu.
     Menu(Key),
 }
@@ -84,6 +88,9 @@ impl Keys {
             _ => {}
         }
         let lone = std::mem::take(&mut self.lone);
+        if key == Key::Print || key == Key::S && self.win && self.shift {
+            return Out { act: Some(Do::Snap), ..Out::default() };
+        }
         if self.switching {
             return match key {
                 Key::Tab => take(Do::Switch(if self.shift { -1 } else { 1 })),
@@ -158,6 +165,15 @@ mod tests {
     fn win_with_another_key_is_left_alone() {
         let o = run(&mut Keys::default(), &[(Key::Win, true), (Key::Other, true), (Key::Other, false), (Key::Win, false)]);
         assert!(o.iter().all(|o| *o == Out::default()));
+    }
+    #[test]
+    fn a_screenshot_is_announced_and_still_taken() {
+        let snap = Out { act: Some(Do::Snap), ..Out::default() };
+        assert_eq!(run(&mut Keys::default(), &[(Key::Win, true), (Key::Shift, true), (Key::S, true)])[2], snap);
+        assert_eq!(run(&mut Keys::default(), &[(Key::Print, true)])[0], snap);
+        assert_eq!(run(&mut Keys::default(), &[(Key::Alt, true), (Key::Print, true)])[1], snap);
+        let o = run(&mut Keys::default(), &[(Key::S, true), (Key::S, false), (Key::Shift, true), (Key::S, true), (Key::Shift, false), (Key::Win, true), (Key::S, true)]);
+        assert!(o.iter().all(|o| *o == Out::default()), "writing an s, and Win+S");
     }
     #[test]
     fn switching() {

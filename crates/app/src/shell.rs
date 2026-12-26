@@ -1204,6 +1204,11 @@ impl Shell {
                 }
             }
             Do::Menu(k) => self.menu_key(k),
+            Do::Snap => {
+                if let Some(l) = &self.live {
+                    l.show_us(Duration::from_secs(3));
+                }
+            }
         }
     }
     fn menu_key(&mut self, k: Key) {

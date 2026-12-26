@@ -94,8 +94,13 @@ impl Drop for Scene {
     }
 }
 
+/// How long our windows may still be in a frame after they were taken out.
+const SETTLE: Duration = Duration::from_millis(100);
+
 pub struct Live {
     scenes: Arc<Mutex<Vec<Weak<Scene>>>>,
+    /// Until when our windows are in what others film.
+    shown: Arc<Mutex<Instant>>,
     bell: Bell,
 }
 
@@ -104,9 +109,16 @@ impl Live {
     pub fn start(tell: impl Fn(isize, Option<Picture>) + Send + 'static) -> Result<Live> {
         let bell = Bell(unsafe { CreateEventW(None, false, false, None)? }.0 as isize);
         let scenes: Arc<Mutex<Vec<Weak<Scene>>>> = Arc::default();
-        let live = Live { scenes: scenes.clone(), bell };
-        std::thread::spawn(move || work(&scenes, bell, &(Box::new(tell) as Tell)));
+        let shown = Arc::new(Mutex::new(Instant::now()));
+        let live = Live { scenes: scenes.clone(), shown: shown.clone(), bell };
+        std::thread::spawn(move || work(&scenes, &shown, bell, &(Box::new(tell) as Tell)));
         Ok(live)
+    }
+    /// Let screenshots have our windows for a while. The glass stands still meanwhile, or it would
+    /// see itself.
+    pub fn show_us(&self, time: Duration) {
+        *self.shown.lock().unwrap() = Instant::now() + time;
+        self.bell.ring();
     }
     /// Film `monitor`, except for `window`, which covers all of it.
     pub fn scene(&self, monitor: isize, window: isize) -> Arc<Scene> {
@@ -118,19 +130,25 @@ impl Live {
     }
 }
 
-fn work(scenes: &Mutex<Vec<Weak<Scene>>>, bell: Bell, tell: &Tell) {
+fn work(scenes: &Mutex<Vec<Weak<Scene>>>, shown: &Mutex<Instant>, bell: Bell, tell: &Tell) {
     unsafe {
         let _ = RoInitialize(RO_INIT_MULTITHREADED);
     }
     let mut card: Option<Card> = None;
     let mut stages: Vec<Stage> = vec![];
     let (mut fails, mut again) = (0, Instant::now());
+    let stay = || shown.lock().unwrap().saturating_duration_since(Instant::now());
+    let (mut bare, mut settling) = (false, false);
     loop {
         // Frames wake us, but a lost graphics card sends none.
         let wait = match (stages.is_empty(), fails) {
             (false, _) => 2000,
             (true, 0) => INFINITE,
             _ => again.saturating_duration_since(Instant::now()).as_millis() as u32 + 1,
+        };
+        let wait = match stay() {
+            Duration::ZERO => wait,
+            s => wait.min(s.checked_sub(SETTLE).unwrap_or(s).as_millis() as u32 + 1),
         };
         unsafe {
             WaitForSingleObject(HANDLE(bell.0 as _), wait);
@@ -151,6 +169,31 @@ fn work(scenes: &Mutex<Vec<Weak<Scene>>>, bell: Bell, tell: &Tell) {
             fails = 0;
             continue;
         }
+        let stay = stay();
+        if bare != (stay > SETTLE) {
+            bare = !bare;
+            stages.retain_mut(|g| {
+                // Room for the first frame without our windows.
+                let _ = g.take(&[]);
+                // Our windows may still be in this one.
+                if let Some(f) = g.next.take_if(|_| settling) {
+                    let _ = f.Close();
+                }
+                let done = seen(g.window, bare).is_ok();
+                if !done {
+                    tell(g.monitor, None);
+                }
+                done
+            });
+        }
+        settling = !bare && !stay.is_zero();
+        if settling {
+            for g in &mut stages {
+                let _ = g.take(&[]);
+                g.drawn.clear();
+            }
+            continue;
+        }
         let done = (|| -> Result<bool> {
             let card = match &mut card {
                 Some(c) => c,
@@ -162,11 +205,11 @@ fn work(scenes: &Mutex<Vec<Weak<Scene>>>, bell: Bell, tell: &Tell) {
                 let i = match stages.iter().position(|g| g.scene.ptr_eq(&Arc::downgrade(w))) {
                     Some(i) => i,
                     None => {
-                        stages.push(Stage::new(card, w)?);
+                        stages.push(Stage::new(card, w, bare)?);
                         stages.len() - 1
                     }
                 };
-                if stages[i].step(card, w)? {
+                if stages[i].step(card, w, bare)? {
                     painted = true;
                     if !std::mem::replace(&mut stages[i].told, true) {
                         tell(w.monitor, Some(Picture(stages[i].swap.clone())));
@@ -354,12 +397,17 @@ fn array(r: Rect) -> [f32; 4] {
     [r.x, r.y, r.w, r.h]
 }
 
+/// Whether our window is in what others film.
+fn seen(window: isize, on: bool) -> Result<()> {
+    unsafe { SetWindowDisplayAffinity(HWND(window as _), if on { WDA_NONE } else { WDA_EXCLUDEFROMCAPTURE }) }
+}
+
 fn meets(a: &Rect, b: &Rect) -> bool {
     a.x < b.right() && b.x < a.right() && a.y < b.bottom() && b.y < a.bottom()
 }
 
 impl Stage {
-    fn new(card: &Card, s: &Arc<Scene>) -> Result<Stage> {
+    fn new(card: &Card, s: &Arc<Scene>, bare: bool) -> Result<Stage> {
         unsafe {
             let item: GraphicsCaptureItem = factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?.CreateForMonitor(HMONITOR(s.monitor as _))?;
             let size = item.Size()?;
@@ -412,13 +460,11 @@ impl Stage {
                 drawn: vec![],
                 told: false,
             };
-            g.film(s.bell)
+            g.film(s.bell, bare)
         }
     }
-    fn film(mut self, bell: Bell) -> Result<Stage> {
-        unsafe {
-            SetWindowDisplayAffinity(HWND(self.window as _), WDA_EXCLUDEFROMCAPTURE)?;
-        }
+    fn film(mut self, bell: Bell, bare: bool) -> Result<Stage> {
+        seen(self.window, bare)?;
         self.pool.FrameArrived(&TypedEventHandler::new(move |_, _| {
             bell.ring();
             Ok(())
@@ -431,11 +477,9 @@ impl Stage {
         self.session.StartCapture()?;
         Ok(self)
     }
-    /// Look at the newest frame, and paint if that makes a difference. Tells whether it did.
-    fn step(&mut self, card: &Card, scene: &Scene) -> Result<bool> {
+    /// Get the newest frame. Tells whether something may have changed behind the glass.
+    fn take(&mut self, panes: &[Pane]) -> Result<bool> {
         let mut touched = false;
-        // The one the compositor is about to show.
-        let panes = scene.panes(Instant::now() + Duration::from_millis(16));
         while let Ok(f) = self.pool.TryGetNextFrame() {
             touched |= !self.regions
                 || f.DirtyRegions()?.into_iter().any(|r| panes.iter().any(|p| meets(&p.shape.rect.inset(-SPARE, -SPARE), &rect(r.X as f32, r.Y as f32, r.Width as f32, r.Height as f32))));
@@ -443,6 +487,14 @@ impl Stage {
                 old.Close()?;
             }
         }
+        Ok(touched)
+    }
+    /// Look at the newest frame, and paint if that makes a difference. Tells whether it did. While
+    /// `bare`, new frames show the glass itself, so it makes do with the last one before.
+    fn step(&mut self, card: &Card, scene: &Scene, bare: bool) -> Result<bool> {
+        // The one the compositor is about to show.
+        let panes = scene.panes(Instant::now() + Duration::from_millis(16));
+        let touched = !bare && self.take(&panes)?;
         let need = need(&panes, &mut self.drawn, touched);
         if need == Need::Nothing {
             return Ok(false);
@@ -527,9 +579,7 @@ impl Drop for Stage {
     fn drop(&mut self) {
         let _ = self.session.Close();
         let _ = self.pool.Close();
-        unsafe {
-            let _ = SetWindowDisplayAffinity(HWND(self.window as _), WDA_NONE);
-        }
+        let _ = seen(self.window, true);
     }
 }
 
