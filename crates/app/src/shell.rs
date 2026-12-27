@@ -1173,7 +1173,9 @@ impl Shell {
         self.scroll(-d * 90.0);
     }
     fn slide(&mut self, panel: usize, s: &Spot) {
-        let (Some(p), Some((_, x, _))) = (self.pop.as_ref().and_then(|p| p.panels.get(panel)), self.mouse) else { return };
+        // Alt+Tab may have put something else in its place since the button went down.
+        let open = self.pop.as_ref().filter(|p| matches!(p.kind, Kind::Control));
+        let (Some(p), Some((_, x, _))) = (open.and_then(|p| p.panels.get(panel)), self.mouse) else { return };
         let v = (x - p.r.x - s.r.x - SLACK) / (s.r.w - 2.0 * SLACK).max(1.0);
         self.set_level(s.act == Act::Volume, v);
     }
