@@ -31,6 +31,8 @@ pub struct Theme {
     pub dark: bool,
     /// The glass is bent, and clearer than one that only blurs.
     pub live: bool,
+    /// How solid it is then, from 0 to 1.
+    pub solid: f32,
     pub pal: Palette,
     pub text: Color,
     pub dim: Color,
@@ -43,11 +45,11 @@ pub struct Theme {
 }
 
 impl Theme {
-    pub fn read(live: bool) -> Theme {
+    pub fn read(live: bool, solid: f32) -> Theme {
         let dark = reg_u32(PERSONAL, "AppsUseLightTheme") == Some(0);
-        Theme::new(dark, live)
+        Theme::new(dark, live, solid)
     }
-    fn new(dark: bool, live: bool) -> Theme {
+    fn new(dark: bool, live: bool, solid: f32) -> Theme {
         let accent = rgb(if dark { 0x0a84ff } else { 0x007aff });
         let ink = if dark { Color::WHITE } else { Color::BLACK };
         let mut pal = Palette::new(dark, accent, 0.6);
@@ -63,6 +65,7 @@ impl Theme {
         Theme {
             dark,
             live,
+            solid,
             pal,
             text: ink.alpha(0.9),
             // Clear glass needs stronger writing.
@@ -76,12 +79,12 @@ impl Theme {
     }
     /// For Control Center once its tiles are glass of their own: like on a Mac, the writing on it is
     /// white in both modes, and what matters less only adds light to what is behind it.
-    pub fn control() -> Theme {
-        Theme { text: Color::WHITE, dim: light(0.55), faint: light(0.26), hover: light(0.08), accent: rgb(0x007aff), ..Theme::new(true, true) }
+    pub fn control(&self) -> Theme {
+        Theme { text: Color::WHITE, dim: light(0.55), faint: light(0.26), hover: light(0.08), accent: rgb(0x007aff), ..Theme::new(true, true, self.solid) }
     }
     /// For Spotlight, which is dark in both modes.
     pub fn night(&self) -> Theme {
-        Theme { text: Color::WHITE, ..Theme::new(true, self.live) }
+        Theme { text: Color::WHITE, ..Theme::new(true, self.live, self.solid) }
     }
     /// The Dock lets more of the wallpaper through than menus do. Live, all of that is in the picture.
     pub fn clear(&self) -> Palette {
@@ -193,6 +196,15 @@ impl Ui<'_, '_> {
     }
 }
 
+/// Paint the soft wallpaper as it looks through the Dock.
+fn through(on: &Layer, soft: &Bitmap, t: &Theme) -> Result<()> {
+    let mut px = soft.bgra.clone();
+    let look = Make::Dock.look(t.dark, t.solid, 1.0);
+    icon::through(&mut px, look.light[0], look.colour, look.own[0]);
+    let px = Bitmap::new(soft.w, soft.h, px);
+    on.paint(soft.w as f32, soft.h as f32, 1.0, |p| p.image(&px, p.area(), 0.0, 1.0))
+}
+
 /// The live picture behind the glass, if there is to be one.
 struct Bent {
     scene: Arc<Scene>,
@@ -200,6 +212,8 @@ struct Bent {
     picture: Option<ICompositionSurface>,
     /// The blurred wallpaper for want of it, as it would look through the Dock.
     still: Layer,
+    /// The same before that, for when the glass becomes clearer or more solid.
+    small: Rc<Bitmap>,
     covered: Cell<bool>,
 }
 
@@ -268,15 +282,11 @@ impl Screen {
         soft.stretch()?;
         let live = match live {
             Some(l) => {
-                let mut px = small.bgra.clone();
-                let look = Make::Dock.look(t.dark, 1.0);
-                icon::through(&mut px, look.light[0], look.colour, look.own[0]);
-                let px = Bitmap::new(sw as u32, sh as u32, px);
                 let still = gfx.layer()?;
-                still.paint(sw as f32, sh as f32, 1.0, |p| p.image(&px, p.area(), 0.0, 1.0))?;
+                through(&still, &small, t)?;
                 let brush = c.CreateSurfaceBrushWithSurface(&still.brush().Surface()?)?;
                 brush.SetStretch(CompositionStretch::Fill)?;
-                Some(Bent { scene: l.scene(mon.id, view), brush, picture: None, still, covered: Cell::new(false) })
+                Some(Bent { scene: l.scene(mon.id, view), brush, picture: None, still, small, covered: Cell::new(false) })
             }
             None => None,
         };
@@ -309,6 +319,10 @@ impl Screen {
             shown: false,
             _keep: (target, soft, root),
         })
+    }
+    /// The glass has become clearer or more solid. What it shows of a film follows on its own.
+    pub fn tune(&self, t: &Theme) -> Result<()> {
+        self.live.as_ref().map_or(Ok(()), |l| through(&l.still, &l.small, t))
     }
     pub fn px(&self) -> (f32, f32) {
         (self.w * self.k, self.h * self.k)
@@ -381,6 +395,7 @@ pub struct Panel {
     k: f32,
     make: Make,
     dark: bool,
+    solid: f32,
     pub spots: Vec<Spot>,
     cards: Vec<Card>,
 }
@@ -397,7 +412,7 @@ impl Panel {
         let layer = s.gfx.layer()?;
         glass.content.Children()?.InsertAtTop(&layer.visual)?;
         s.pops.Children()?.InsertAtTop(&glass.root)?;
-        let mut p = Panel { glass, layer, r, radius, k: s.k, make, dark: t.dark, spots: vec![], cards: vec![] };
+        let mut p = Panel { glass, layer, r, radius, k: s.k, make, dark: t.dark, solid: t.solid, spots: vec![], cards: vec![] };
         p.place(r, None)?;
         Ok(p)
     }
@@ -414,8 +429,9 @@ impl Panel {
         let (x, y) = ((self.r.x * self.k).round(), (self.r.y * self.k).round());
         let on = |&(r, q, make): &Card| {
             let shape = Shape { rect: rect(x + r.x * self.k, y + r.y * self.k, r.w * self.k, r.h * self.k), radius: q * self.k };
-            (shape, make.look(self.dark, self.k))
+            (shape, make.look(self.dark, self.solid, self.k))
         };
+        self.glass.look(Make::Dock.look(self.dark, self.solid, self.k));
         let whole = [(rect(0.0, 0.0, self.r.w, self.r.h), self.radius, self.make)];
         let cards = if matches!(self.make, Make::Tile | Make::Note | Make::Field) { &self.cards[..] } else { &whole };
         self.glass.cards(cards.iter().map(on).collect())
@@ -430,6 +446,7 @@ impl Panel {
     pub fn paint(&mut self, t: &Theme, mouse: Option<(f32, f32)>, draw: impl FnOnce(&mut Ui)) -> Result<()> {
         self.spots.clear();
         self.cards.clear();
+        self.solid = t.solid;
         let (spots, cards, r) = (&mut self.spots, &mut self.cards, self.r);
         let mouse = mouse.map(|(x, y)| (x - r.x, y - r.y));
         let apart = self.glass.is_apart();
