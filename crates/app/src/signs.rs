@@ -17,6 +17,8 @@ pub enum Sign {
     Bright,
     Quiet,
     Loud,
+    Clear,
+    Solid,
     Output,
     Play,
     Pause,
@@ -75,6 +77,8 @@ impl Sign {
                 p.circle(x, y, 3.95, ink);
                 around(8).for_each(|(s, c)| line(&format!("M{} {} L{} {}", s * 6.1, c * 6.1, s * 7.6, c * 7.6), 1.5, ink));
             }
+            Sign::Clear => p.stroke(rect(x - 6.6, y - 5.0, 13.2, 10.0), 3.2, 1.5, ink),
+            Sign::Solid => p.fill(rect(x - 7.3, y - 5.7, 14.6, 11.4), 3.9, ink),
             Sign::Quiet => horn(x),
             Sign::Loud => {
                 horn(x - 5.9);

@@ -50,7 +50,6 @@ pub struct GlassStyle {
     pub backdrop: Backdrop,
     pub shadow: CompositionNineGridBrush,
     pub shadow_reach: f32,
-    scale: f32,
 }
 
 impl GlassStyle {
@@ -65,7 +64,7 @@ impl GlassStyle {
         let nine = gfx.compositor.CreateNineGridBrush()?;
         nine.SetInsets(inset)?;
         nine.SetSource(layer.brush())?;
-        Ok(GlassStyle { backdrop, shadow: nine, shadow_reach: reach, scale })
+        Ok(GlassStyle { backdrop, shadow: nine, shadow_reach: reach })
     }
 }
 
@@ -269,7 +268,7 @@ impl Glass {
                 anchor: (0.0, 0.0),
                 visible: false,
                 fade_until: None,
-                look: Make::Dock.look(false, 1.0),
+                look: Make::Dock.look(false, 0.5, 1.0),
                 cards: vec![],
                 apart: None,
                 ends: None,
@@ -307,6 +306,11 @@ impl Glass {
     /// Its owner slides it off the screen, or back. There it need not be painted.
     pub fn away(&self, yes: bool) {
         self.seen(!yes, yes.then(|| Instant::now() + Duration::from_millis(600)));
+        self.hurry();
+    }
+    /// What it is made of while it is bent and in one piece.
+    pub fn look(&self, l: Look) {
+        self.body().look = l;
         self.hurry();
     }
     /// What it is made of once it is `apart`.
@@ -375,7 +379,6 @@ impl Glass {
             Backdrop::Wallpaper(b) => self.backdrop.SetBrush(b)?,
             Backdrop::Lens(b, scene) => {
                 scene.add(&self.body);
-                self.body().look = Make::Dock.look(p.dark, s.scale);
                 self.backdrop.SetBrush(b)?;
             }
             Backdrop::Solid => self.backdrop.SetBrush(&c.CreateColorBrushWithColor(ui_color(p.solid))?)?,

@@ -89,7 +89,8 @@ impl Make {
     /// The Dock, the switcher and the tiles are fitted to pictures of macOS 27 that show the same place
     /// with and without the glass. The others are clearer than there, as far as writing stays readable.
     /// Colours are weaker than there: a Mac makes them stronger than they are behind the glass.
-    pub fn look(self, dark: bool, unit: f32) -> Look {
+    /// All that is so with `solid` at 0.5. At 0 glass is as clear as can be, at 1 almost solid.
+    pub fn look(self, dark: bool, solid: f32, unit: f32) -> Look {
         let l = Look { blur: 4.0 * unit, light: [0.73; 2], colour: 1.25, own: [0.156; 2], shine: 0.0, glow: 0.05, dark: [0.0, 0.0], tail: 0.0, unit };
         let both = |light: f32, own: f32| ([light; 2], [own; 2]);
         let (light, own) = match (self, dark) {
@@ -104,14 +105,33 @@ impl Make {
             (Make::Night, _) => ([0.46, 0.52], [0.04, 0.05]),
         };
         let l = Look { light, own, ..l };
-        match self {
+        let l = match self {
             Make::Dock => l,
             Make::Switcher => Look { blur: 5.0 * unit, shine: 0.25, dark: [0.0, 0.45], ..l },
             Make::Tile => Look { shine: 0.42, glow: 0.148, dark: [0.0, 0.45], ..l },
             Make::Menu | Make::Dialog => Look { blur: 6.0 * unit, shine: 0.25, glow: 0.10, dark: [0.1, 0.35], ..l },
             Make::Label => Look { shine: 0.20, glow: 0.05, dark: [0.1, 0.2], tail: 6.2 * unit, ..l },
             Make::Note | Make::Field | Make::Night => Look { blur: 5.0 * unit, shine: 0.25, glow: 0.10, dark: [0.1, 0.35], ..l },
-        }
+        };
+        let (light, own, blur, colour) = match (self, dark) {
+            (Make::Dock, _) if solid < 0.5 => (0.94, 0.01, 0.1, 1.0),
+            (Make::Tile, _) if solid < 0.5 => (0.72, 0.015, 0.1, 1.0),
+            // Any clearer, and writing could not be read over the worst that may be behind it.
+            (Make::Switcher, false) if solid < 0.5 => (0.85, 0.10, 0.5, 1.0),
+            (Make::Switcher, true) if solid < 0.5 => (0.74, 0.03, 0.5, 1.0),
+            (Make::Field | Make::Night, _) if solid < 0.5 => (0.56, 0.0, 0.5, 1.0),
+            (_, false) if solid < 0.5 => (0.61, 0.37, 0.5, 1.0),
+            (_, true) if solid < 0.5 => (0.50, 0.03, 0.5, 1.0),
+            (Make::Tile, _) => (0.08, 0.17, 1.0, l.colour),
+            (Make::Field | Make::Night, _) => (0.08, 0.10, 1.0, l.colour),
+            // The Recycle Bin is white.
+            (Make::Dock | Make::Switcher, false) => (0.08, 0.70, 1.0, l.colour),
+            (_, false) => (0.08, 0.90, 1.0, l.colour),
+            (_, true) => (0.08, 0.13, 1.0, l.colour),
+        };
+        let far = (2.0 * solid - 1.0).abs().min(1.0);
+        let to = |from: f32, end: f32| from + (end - from) * far;
+        Look { light: l.light.map(|v| to(v, light)), own: l.own.map(|v| to(v, own)), blur: to(l.blur, l.blur * blur), colour: to(l.colour, colour), ..l }
     }
     pub fn shade(self, unit: f32) -> Shade {
         let (blur, black, drop, grow) = match self {
@@ -747,7 +767,7 @@ mod tests {
     use super::*;
     #[test]
     fn glass_that_comes_back_is_painted() {
-        let pane = || vec![Pane { shape: crate::Shape { rect: rect(0.0, 0.0, 9.0, 9.0), radius: 2.0 }, part: Part::Lens(Make::Dock.look(false, 1.0)) }];
+        let pane = || vec![Pane { shape: crate::Shape { rect: rect(0.0, 0.0, 9.0, 9.0), radius: 2.0 }, part: Part::Lens(Make::Dock.look(false, 0.5, 1.0)) }];
         let mut drawn = vec![];
         assert_eq!(need(&pane(), &mut drawn, false), Need::Paint);
         drawn = pane();
@@ -758,23 +778,27 @@ mod tests {
     }
     #[test]
     fn thin_glass_watches_all_it_shows() {
-        let l = Make::Label.look(false, 2.0);
+        let l = Make::Label.look(false, 0.5, 2.0);
         let pane = Pane { shape: crate::Shape { rect: rect(100.0, 500.0, 400.0, 52.0), radius: 26.0 }, part: Part::Card(l) };
         let r = pane.behind().unwrap();
         assert!(r.y <= 552.0 - 2.0 * REACH && r.bottom() >= 500.0 + 2.0 * REACH);
         assert!(r.x > 50.0);
     }
-    /// Clear enough to see what is behind it, and still readable over the worst of that.
+    const ALL: [Make; 9] = [Make::Dock, Make::Switcher, Make::Tile, Make::Menu, Make::Dialog, Make::Label, Make::Note, Make::Field, Make::Night];
+    /// Clear enough to see what is behind it unless it was made solid, and always readable over the
+    /// worst of that.
     #[test]
     fn no_glass_is_dense() {
         use Make::*;
         let linear = |v: f32| ((v + 0.055) / 1.055).powf(2.4) + 0.05;
-        for dark in [false, true] {
-            for make in [Dock, Switcher, Tile, Menu, Dialog, Label, Note, Field, Night] {
-                let l = make.look(dark, 1.0);
+        for (dark, step) in [false, true].into_iter().flat_map(|d| (0..=20).map(move |n| (d, n))) {
+            let solid = step as f32 / 20.0;
+            for make in ALL {
+                let l = make.look(dark, solid, 1.0);
                 for (light, own) in l.light.into_iter().zip(l.own) {
-                    assert!(light >= 0.4 && own <= 0.42 && l.blur <= 6.0, "{make:?} {dark} {l:?}");
-                    assert!(light * l.colour < 0.95, "{make:?} {dark} is more colourful than what is behind it");
+                    assert!(solid > 0.5 || light >= 0.4 && own <= 0.42 && l.blur <= 6.0, "{make:?} {dark} {solid} {l:?}");
+                    assert!(light + own <= 1.0, "{make:?} {dark} {solid} loses what is bright behind it");
+                    assert!(light * l.colour < 0.95, "{make:?} {dark} {solid} is more colourful than what is behind it");
                     // Writing is black or white at .9, and pure white on Spotlight. Tiles are as light as on a Mac.
                     let contrast = match make {
                         Menu | Dialog | Label | Note if !dark => linear(own) / linear(own * 0.1),
@@ -790,10 +814,36 @@ mod tests {
                         }
                         _ => 9.0,
                     };
-                    assert!(contrast >= 3.0, "{make:?} {dark} {contrast}");
+                    assert!(contrast >= 3.0, "{make:?} {dark} {solid} {contrast}");
                 }
             }
         }
+    }
+    #[test]
+    fn glass_goes_from_clear_to_solid() {
+        for (dark, make) in [false, true].into_iter().flat_map(|d| ALL.map(|m| (d, m))) {
+            let at = |solid: f32| make.look(dark, solid, 1.0);
+            let who = format!("{make:?} {dark}");
+            for i in 0..2 {
+                let [light, own] = [|l: Look, i: usize| l.light[i], |l: Look, i: usize| l.own[i]].map(|f| [0.0, 0.25, 0.5, 0.75, 1.0].map(|s| f(at(s), i)));
+                assert!(light.is_sorted_by(|a, b| a > b) && own.is_sorted_by(|a, b| a < b), "{who} {light:?} {own:?}");
+                assert!(light[4] <= 0.1, "{who} is not solid");
+                // Tiles have white writing in both modes, so they may not get brighter over white.
+                assert!(make != Make::Tile || light[0] + own[0] <= light[2] + own[2], "{who}");
+            }
+            assert!(at(0.0).blur <= at(0.5).blur * 0.7, "{who} is as soft as ever");
+            assert_eq!((at(-3.0), at(9.0)), (at(0.0), at(1.0)));
+        }
+        let l = Make::Dock.look(false, 0.0, 1.0);
+        assert!(l.light[0] >= 0.9 && l.own[0] <= 0.03 && l.blur <= 0.5, "{l:?}");
+        // The Recycle Bin is white.
+        let l = Make::Dock.look(false, 1.0, 1.0);
+        assert!(l.light[0] + l.own[0] <= 0.8, "{l:?}");
+        // What was fitted to macOS stays where it was.
+        let l = Make::Dock.look(false, 0.5, 1.0);
+        assert_eq!((l.light, l.own, l.blur, l.colour), ([0.73; 2], [0.156; 2], 4.0, 1.25));
+        let l = Make::Field.look(true, 0.5, 2.0);
+        assert_eq!((l.light, l.own, l.blur, l.colour), ([0.42, 0.52], [0.02, 0.05], 10.0, 1.25));
     }
     /// A mistake in them would otherwise only show as glass that never comes alive.
     #[test]

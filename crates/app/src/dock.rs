@@ -157,6 +157,7 @@ impl Dock {
         let (l, r) = (lens.place_expr("l.l"), lens.place_expr("l.r"));
         d.glass.props.StartAnimation(h!("px"), &ends(l.clone())?)?;
         d.glass.props.StartAnimation(h!("w"), &ends(format!("{r} - {l}"))?)?;
+        d.tune(t);
         d.glass.show()?;
         Ok(d)
     }
@@ -353,6 +354,10 @@ impl Dock {
             return (icon.rest, self.rest.y);
         }
         (pointer + self.lens.place(d), (self.foot - self.size * self.lens.size(d) * (1.0 + icon::TILE) / 2.0).min(self.rest.y))
+    }
+    /// Make its glass as clear or solid as it is set.
+    pub fn tune(&self, t: &Theme) {
+        self.glass.look(Make::Dock.look(t.dark, t.solid, self.k));
     }
     /// How high the Dock gets, icons under the pointer included.
     pub fn reach(&self) -> f32 {

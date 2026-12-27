@@ -13,6 +13,8 @@ pub struct Config {
     pub keys: bool,
     /// The glass bends what is really behind it. Leaves the Dock and all panels out of screenshots.
     pub live_glass: bool,
+    /// How solid that glass is: 0 is clear, 0.5 as on a Mac, 1 almost solid.
+    pub glass: f32,
     /// Whether the pins of the Windows taskbar have been taken over already.
     pub imported: bool,
 }
@@ -24,7 +26,7 @@ pub fn broken(text: &str) -> bool {
 
 impl Default for Config {
     fn default() -> Self {
-        Config { pins: vec![], dock_size: 48.0, magnify: true, autohide: false, keys: true, live_glass: true, imported: false }
+        Config { pins: vec![], dock_size: 48.0, magnify: true, autohide: false, keys: true, live_glass: true, glass: 0.5, imported: false }
     }
 }
 
@@ -43,6 +45,7 @@ impl Config {
                 "autohide" => c.autohide = got.autohide,
                 "keys" => c.keys = got.keys,
                 "live_glass" => c.live_glass = got.live_glass,
+                "glass" if got.glass.is_finite() => c.glass = got.glass.clamp(0.0, 1.0),
                 "imported" => c.imported = got.imported,
                 _ => {}
             }
@@ -67,7 +70,7 @@ mod tests {
     use super::Config;
     #[test]
     fn round_trip() {
-        let c = Config { pins: vec!["a!b".into(), r"C:\x y\z.exe".into()], dock_size: 64.0, magnify: false, autohide: true, keys: false, live_glass: false, imported: true };
+        let c = Config { pins: vec!["a!b".into(), r"C:\x y\z.exe".into()], dock_size: 64.0, magnify: false, autohide: true, keys: false, live_glass: false, glass: 0.25, imported: true };
         assert_eq!(Config::read(&c.write()), c);
     }
     #[test]
@@ -75,6 +78,7 @@ mod tests {
         let c = Config::read("dock_size = \"big\"\nmagnify = false\nautohide = 3\nnonsense = 1");
         assert_eq!(c, Config { magnify: false, ..Config::default() });
         assert_eq!(Config::read("dock_size = 9000.0").dock_size, 96.0);
+        assert_eq!(["glass = 7.0", "glass = -1.0", "glass = nan", "glass = \"clear\""].map(|t| Config::read(t).glass), [1.0, 0.0, 0.5, 0.5]);
         assert_eq!(Config::read("not toml at all ]["), Config::default());
     }
     #[test]

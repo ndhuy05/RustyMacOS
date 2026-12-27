@@ -44,6 +44,7 @@ const PEEK: usize = 9;
 const LEVELS: usize = 10;
 const BLINK: usize = 11;
 const RISE: usize = 12;
+const KEEP: usize = 13;
 
 /// What has to be painted again.
 const P_BAR: u8 = 1;
@@ -177,7 +178,7 @@ impl Shell {
             let _ = std::fs::copy(&file, file.with_file_name("config.bad.toml"));
         }
         let cfg = Config::read(&text);
-        let th = Theme::read(cfg.live_glass);
+        let th = Theme::read(cfg.live_glass, cfg.glass);
         let mut s = Shell {
             gfx,
             cfg,
@@ -297,7 +298,7 @@ impl Shell {
     /// Make everything anew: at the start, and when screens or colours have changed.
     fn build(&mut self) -> Result<()> {
         self.signature = Self::sign();
-        self.th = Theme::read(self.cfg.live_glass);
+        self.th = Theme::read(self.cfg.live_glass, self.cfg.glass);
         self.close(false);
         // These tell of screens that may be gone.
         (self.mouse, self.own) = (None, None);
@@ -766,6 +767,12 @@ impl Shell {
                 self.ask_volume();
             }
             PEEK => self.look_closer(),
+            KEEP => {
+                self.save();
+                for s in &self.screens {
+                    let _ = s.tune(&self.th);
+                }
+            }
             RISE => {
                 let at = self.mouse.map(|(i, x, y)| (i, x * self.screens[i].k, y * self.screens[i].k));
                 for (i, d) in self.docks.iter_mut().enumerate() {
@@ -1121,7 +1128,12 @@ impl Shell {
         let hold = std::mem::replace(&mut self.hold, Hold::Nothing);
         self.todo |= P_CUT;
         match hold {
-            Hold::Slide(..) => return win::capture(None),
+            Hold::Slide(_, s) => {
+                if s.act == Act::Glass {
+                    win::timer(self.main, KEEP, 1);
+                }
+                return win::capture(None);
+            }
             Hold::Extra(n, right) => {
                 if let Some((e, _)) = self.extras.get(n) {
                     let m = &self.screens[i];
@@ -1177,7 +1189,21 @@ impl Shell {
         let open = self.pop.as_ref().filter(|p| matches!(p.kind, Kind::Control));
         let (Some(p), Some((_, x, _))) = (open.and_then(|p| p.panels.get(panel)), self.mouse) else { return };
         let v = (x - p.r.x - s.r.x - SLACK) / (s.r.w - 2.0 * SLACK).max(1.0);
-        self.set_level(s.act == Act::Volume, v);
+        match s.act {
+            Act::Glass => self.set_glass(v),
+            _ => self.set_level(s.act == Act::Volume, v),
+        }
+    }
+    fn set_glass(&mut self, v: f32) {
+        // The middle is how it was made, so it is easy to find again.
+        let v = if (v - 0.5).abs() < 0.03 { 0.5 } else { v.clamp(0.0, 1.0) };
+        (self.cfg.glass, self.th.solid) = (v, v);
+        for d in &self.docks {
+            d.tune(&self.th);
+        }
+        self.todo |= P_POP;
+        // Once it rests.
+        win::timer(self.main, KEEP, 400);
     }
     fn ask_volume(&self) {
         let n = self.moves[1];
@@ -1412,7 +1438,7 @@ impl Shell {
             }
             Act::EmptyTrash => apps::empty_trash(),
             // Sliders are set while they are dragged.
-            Act::Volume | Act::Brightness => {}
+            Act::Volume | Act::Brightness | Act::Glass => {}
             Act::Wifi | Act::Bluetooth => {
                 let wifi = a == Act::Wifi;
                 let on = if wifi { &mut self.radios.0 } else { &mut self.radios.1 };

@@ -75,6 +75,8 @@ pub enum Act {
     EmptyTrash,
     Volume,
     Brightness,
+    /// How solid the glass is.
+    Glass,
     Wifi,
     Bluetooth,
     Dark,

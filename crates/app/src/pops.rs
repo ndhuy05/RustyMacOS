@@ -5,7 +5,7 @@ use crate::shell::{Shell, DOWNLOADS, FRAME, LAUNCHPAD, P_CUT, P_PEEK, P_POP};
 use crate::signs::{self, Sign};
 use crate::sys::util::{clipboard, reg_u32};
 use crate::sys::{status, wins};
-use crate::ui::{Panel, Screen, Theme, BAR, MEDIUM, REGULAR};
+use crate::ui::{Panel, Screen, BAR, MEDIUM, REGULAR};
 use crate::win;
 use rusty_core::{calc, icon, layout, search};
 use smooth_compose::glass::{fade, go};
@@ -329,7 +329,11 @@ impl Shell {
                 Act::Launchpad => self.launchpad(on),
                 Act::Overview => self.overview(on),
                 Act::Control => {
-                    let (w, h) = (4.0 * STEP + 12.0, 6.0 * STEP + 12.0);
+                    let high = |rows: f32| rows * STEP + 12.0;
+                    let foot = self.docks.get(on).filter(|d| !d.away).map_or(s.h, |d| d.rest.y / s.k);
+                    // On a very low screen the last slider would be in front of the Dock.
+                    let rows = if self.th.live && BAR + 6.0 + high(7.0) <= foot { 7.0 } else { 6.0 };
+                    let (w, h) = (4.0 * STEP + 12.0, high(rows));
                     // Without a panel around them the tiles themselves keep their distance.
                     let (x, y) = if s.filmed() { (s.w - 2.0 - w, BAR - 2.0) } else { (s.w - 8.0 - w, BAR + 6.0) };
                     plain(Kind::Control, rect(x, y, w, h), 24.0, Make::Tile, 200)
@@ -866,7 +870,7 @@ impl Shell {
                 }
             }),
             Kind::Control => {
-                let t = if panels[0].glass.is_apart() { &Theme::control() } else { t };
+                let t = if panels[0].glass.is_apart() { &t.control() } else { t };
                 panels[0].paint(t, mouse, |ui| self.draw_control(ui))
             }
             Kind::Notes => {
@@ -1021,8 +1025,15 @@ impl Shell {
             sign.draw(ui.p, r.cx(), r.cy(), ink, faint);
         }
 
-        for (y, name, v, low, high, act) in [(4.0, "Display", self.bright, Sign::Dim, Sign::Bright, Act::Brightness), (5.0, "Sound", self.volume, Sign::Quiet, Sign::Loud, Act::Volume)] {
+        for (y, name, v, low, high, act) in [
+            (4.0, "Display", self.bright, Sign::Dim, Sign::Bright, Act::Brightness),
+            (5.0, "Sound", self.volume, Sign::Quiet, Sign::Loud, Act::Volume),
+            (6.0, "Liquid Glass", Some(self.cfg.glass), Sign::Clear, Sign::Solid, Act::Glass),
+        ] {
             let r = tile(0.0, y, 4.0, 1.0);
+            if r.bottom() > a.bottom() + 1.0 {
+                break;
+            }
             ui.card(r, 25.0, Make::Tile);
             ui.text(name, rect(r.x + 16.0, r.y + 9.5, 160.0, 18.0), 12.5, 600, ink, Align::Left);
             let mid = r.y + 42.0;
@@ -1039,6 +1050,9 @@ impl Shell {
                 Some(v) => {
                     low.draw(ui.p, r.x + small, mid, ink, ink);
                     high.draw(ui.p, r.x + large, mid, ink, ink);
+                    if act == Act::Glass {
+                        ui.p.circle(r.x + (from + to) / 2.0, mid + 9.0, 1.3, dim);
+                    }
                     ui.slider(rect(r.x + from, mid - 2.0, to - from, 4.0), v, act);
                 }
                 None => ui.text("Not available for this device", rect(r.x + 17.0, mid - 9.0, 220.0, 18.0), 11.0, REGULAR, dim, Align::Left),
