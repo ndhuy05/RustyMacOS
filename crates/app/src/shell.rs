@@ -910,6 +910,9 @@ impl Shell {
                 }
             }
             Msg::Notes(n) => {
+                if n == self.notes {
+                    return;
+                }
                 self.notes = n;
                 self.fit_notes();
             }
