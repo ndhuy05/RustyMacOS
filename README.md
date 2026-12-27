@@ -26,11 +26,16 @@
 ## Liquid Glass
 
 The Dock, menus and panels bend what is really behind them, as it moves. The glass stays clear: you can
-still make out what is behind it, and its colours never get stronger. A slider in Control Center makes
-it clearer still, or almost solid.
+still make out what is behind it, and its colours never get stronger.
 
 <p align="center">
   <img src="docs/pictures/glass.webp" width="100%" alt="Photos scroll behind the Dock, and its glass bends them while the icons grow under the pointer.">
+</p>
+
+A slider in Control Center makes the glass clearer still, or almost solid.
+
+<p align="center">
+  <img src="docs/pictures/slider.webp" width="100%" alt="The Liquid Glass slider is dragged to clear and then to solid, and the Dock and Control Center follow.">
 </p>
 
 ## Light on memory
