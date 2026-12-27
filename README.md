@@ -26,7 +26,8 @@
 ## Liquid Glass
 
 The Dock, menus and panels bend what is really behind them, as it moves. The glass stays clear: you can
-still make out what is behind it, and its colours never get stronger.
+still make out what is behind it, and its colours never get stronger. A slider in Control Center makes
+it clearer still, or almost solid.
 
 <p align="center">
   <img src="docs/pictures/glass.webp" width="100%" alt="Photos scroll behind the Dock, and its glass bends them while the icons grow under the pointer.">
@@ -89,9 +90,10 @@ of graphics memory and 4 to 7% of one processor core.</sub>
     <td valign="top">
       <picture>
         <source media="(prefers-color-scheme: dark)" srcset="docs/pictures/control-center-dark.webp">
-        <img src="docs/pictures/control-center-light.webp" alt="Control Center made of glass tiles: Wi-Fi, Bluetooth, the music that plays, round buttons and two sliders">
+        <img src="docs/pictures/control-center-light.webp" alt="Control Center made of glass tiles: Wi-Fi, Bluetooth, the music that plays, round buttons and three sliders">
       </picture>
-      <p><b>Control Center</b> has Wi-Fi, Bluetooth, dark mode, brightness, volume and what is playing.
+      <p><b>Control Center</b> has Wi-Fi, Bluetooth, dark mode, brightness, volume, how clear the glass is
+      and what is playing.
       It also hides the Dock and leads to Mission Control, nearby sharing, casting and Focus.</p>
     </td>
     <td valign="top">
@@ -169,6 +171,8 @@ within a few seconds. If both are killed, run `rustymacos.exe --restore`.
   not work while a program that runs as administrator is in front. Other screenshot tools do not get it.
 - It also keeps the graphics card busy, even when transparency effects are off in Windows. Set
   `live_glass = false` in `config.toml` and restart to have glass that only blurs, without either cost.
+- On a very low screen Control Center has no room for the Liquid Glass slider. Set `glass` in `config.toml`
+  instead, from `0.0` for clear to `1.0` for solid, and restart.
 - Pop-up notifications still come from Windows. Notification Center only lists them.
 
 ## Credits
