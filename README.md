@@ -3,7 +3,7 @@
 <p align="center">
   A shell for Windows 11 that looks and works like macOS, written in Rust.<br>
   It takes the place of the taskbar while it runs, and gives the taskbar back when it ends.<br>
-  <b>One 2 MB file. About 66 MB of memory.</b>
+  <b>One 2 MB file. About 55 MB of memory.</b>
 </p>
 
 <p align="center">
@@ -46,13 +46,14 @@ browser engine inside.
 <table align="center">
   <tr>
     <td align="center" valign="top" width="33%"><h3>2 MB</h3>the whole program, in one file</td>
-    <td align="center" valign="top" width="33%"><h3>66 MB</h3>of memory at rest, on one screen with Liquid Glass on</td>
-    <td align="center" valign="top" width="33%"><h3>125 MB</h3>of memory with the icons of some 130 apps loaded</td>
+    <td align="center" valign="top" width="33%"><h3>55 MB</h3>of memory after a start, on two screens with Liquid Glass on</td>
+    <td align="center" valign="top" width="33%"><h3>122 MB</h3>of memory with the icons of some 130 apps loaded</td>
   </tr>
 </table>
 
-<sub>Measured on Windows 11 in December 2026, as Task Manager counts memory. Liquid Glass also takes about 155 MB
-of graphics memory and 4 to 7% of one processor core.</sub>
+<sub>Measured on Windows 11 in December 2026, as Task Manager counts memory. In use it went up to 145 MB and
+came down again. Liquid Glass also takes about 175 MB of graphics memory on two screens and 4 to 7% of
+one processor core.</sub>
 
 ## What you get
 
