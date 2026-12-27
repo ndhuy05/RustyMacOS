@@ -45,6 +45,7 @@ const LEVELS: usize = 10;
 const BLINK: usize = 11;
 const RISE: usize = 12;
 const KEEP: usize = 13;
+const NEXT: usize = 14;
 
 /// What has to be painted again.
 const P_BAR: u8 = 1;
@@ -121,6 +122,8 @@ pub struct Shell {
     /// Previews of windows. Unlike a `pop`, they leave the rest of the screen alone.
     pub peek: Option<Pop>,
     leaving: Vec<(Pop, Instant)>,
+    /// Waits until what was open is gone from the screen.
+    next: Option<Act>,
     pub apps: Vec<apps::App>,
     icons: RefCell<HashMap<String, Option<Rc<Bitmap>>>>,
     /// New ones wait to be painted.
@@ -192,6 +195,7 @@ impl Shell {
             pop: None,
             peek: None,
             leaving: vec![],
+            next: None,
             apps: vec![],
             icons: RefCell::default(),
             icons_due: false,
@@ -356,8 +360,8 @@ impl Shell {
         win::clicks(self.main, aside);
         for (i, s) in self.screens.iter().enumerate() {
             let (w, h) = (s.px().0 as i32, s.px().1 as i32);
-            if !aside && (self.pop.is_some() || !matches!(self.hold, Hold::Nothing)) {
-                // A click anywhere else closes what is open.
+            if !aside && (self.pop.is_some() || self.next.is_some() || !matches!(self.hold, Hold::Nothing)) {
+                // A click anywhere else closes what is open, or about to be.
                 win::cut(s.input, &[RECT { left: 0, top: 0, right: w, bottom: h }]);
                 continue;
             }
@@ -734,6 +738,12 @@ impl Shell {
                 }
                 if !self.hopping.is_empty() {
                     win::timer(self.main, HOP, dock::JUMP.as_millis() as u32);
+                }
+            }
+            NEXT => {
+                if let Some(a) = self.next.take() {
+                    self.open(a);
+                    self.todo |= P_CUT;
                 }
             }
             BLINK => {
@@ -1350,8 +1360,17 @@ impl Shell {
                     return self.leave_overview(None);
                 }
                 self.close(same);
-                if !same {
+                if same {
+                    return;
+                }
+                self.close_peek();
+                if self.leaving.is_empty() {
                     self.open(a);
+                } else {
+                    // Its glass goes at once, but its icons only when this thread is idle. So draw nothing before.
+                    self.leaving.clear();
+                    self.next = Some(a);
+                    win::timer(self.main, NEXT, 10);
                 }
             }
             Act::Open(what) => {
@@ -1509,6 +1528,9 @@ impl Shell {
         self.screens.iter().position(|s| x >= s.mon.r.left && x < s.mon.r.right && y >= s.mon.r.top && y < s.mon.r.bottom).unwrap_or(0)
     }
     pub fn close(&mut self, back: bool) {
+        if self.next.take().is_some() {
+            self.todo |= P_CUT;
+        }
         let Some(p) = self.pop.take() else { return };
         keys::MENU.store(false, Relaxed);
         let time = p.kind.farewell();
@@ -1534,6 +1556,8 @@ impl Shell {
     pub fn opened(&mut self, p: Pop) {
         self.hide_label();
         self.close_peek();
+        // Two panels are never seen at once.
+        self.leaving.clear();
         for d in &mut self.docks {
             let _ = d.pointer(None);
         }
